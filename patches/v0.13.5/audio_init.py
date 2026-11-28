@@ -964,6 +964,8 @@ async def _transcribe_openai(request, file_path, filename, languages, file_dir, 
                 req_lang = raw_req_lang or (metadata.get('target_language') if is_practice else None)
                 if req_lang:
                     coach_form.add_field('language', str(req_lang))
+                    if metadata.get('enforce_language') and str(metadata.get('enforce_language')).strip().lower() in ('1', 'true', 'yes', 'on'):
+                        coach_form.add_field('enforce_language', 'true')
                 if metadata.get('target_language'):
                     coach_form.add_field('target_language', str(metadata.get('target_language')))
                 if metadata.get('reference_text'):
@@ -1006,6 +1008,8 @@ async def _transcribe_openai(request, file_path, filename, languages, file_dir, 
             payload = {'model': await Config.get('audio.stt.model')}
             if language and str(language).strip().lower() not in ('auto', 'detect', 'automatic'):
                 payload['language'] = str(language).strip()
+                if metadata.get('enforce_language') and str(metadata.get('enforce_language')).strip().lower() in ('1', 'true', 'yes', 'on'):
+                    payload['enforce_language'] = 'true'
             if metadata.get('speech_coach'):
                 payload['speech_coach'] = 'true'
                 payload['response_format'] = 'verbose_json'
@@ -1587,6 +1591,7 @@ async def transcription(
     request: Request,
     file: UploadFile = File(...),
     language: Optional[str] = Form(None),
+    enforce_language: Optional[str] = Form(None),
     speech_coach: Optional[str] = Form(None),
     speech_coach_mode: Optional[str] = Form(None),
     target_language: Optional[str] = Form(None),
@@ -1639,6 +1644,8 @@ async def transcription(
 
             if language:
                 metadata['language'] = language
+            if enforce_language:
+                metadata['enforce_language'] = enforce_language
             if speech_coach:
                 metadata['speech_coach'] = speech_coach
             if speech_coach_mode:

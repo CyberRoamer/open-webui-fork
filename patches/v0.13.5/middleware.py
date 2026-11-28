@@ -2472,6 +2472,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                     'ar': 'Arabic',
                     'ja': 'Japanese',
                     'ko': 'Korean',
+                    'ne': 'Nepali',
                 }
                 target_lang = norm_target_lang
                 target_lang_name = lang_names.get(norm_target_lang, raw_target_lang)

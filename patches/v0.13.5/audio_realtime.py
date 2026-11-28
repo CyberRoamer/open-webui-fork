@@ -260,7 +260,7 @@ class CallProtocol:
             self.synced_prefix_items = canonical_prefix
             self.context_revision += 1
             return items
-        if kind == 'bridge.stt_language' and set(event) == {'type', 'language'}:
+        if kind == 'bridge.stt_language' and set(event) <= {'type', 'language', 'enforce'}:
             raw_lang = str(event.get('language') or '').strip().lower()
             if not raw_lang or raw_lang in {'auto', 'detect', 'automatic'}:
                 tx = {'model': self.transcription_model, 'language': 'auto'}
@@ -268,9 +268,26 @@ class CallProtocol:
                 tx = {'model': self.transcription_model, 'language': raw_lang}
             else:
                 raise ValueError('Invalid STT language code')
+            if 'enforce' in event:
+                tx['enforce'] = bool(event.get('enforce')) and tx['language'] != 'auto'
             return {
                 'type': 'session.update',
                 'session': {'audio': {'input': {'transcription': tx}}},
+            }
+        if kind == 'bridge.tts_language' and set(event) <= {'type', 'language', 'enforce'}:
+            raw_lang = str(event.get('language') or '').strip().lower()
+            if not raw_lang or raw_lang in {'auto', 'detect', 'automatic'}:
+                tts_lang = 'auto'
+            elif _STT_LANG_RE.fullmatch(raw_lang):
+                tts_lang = raw_lang
+            else:
+                raise ValueError('Invalid TTS language code')
+            out_cfg = {'language': tts_lang}
+            if 'enforce' in event:
+                out_cfg['enforce'] = bool(event.get('enforce')) and tts_lang != 'auto'
+            return {
+                'type': 'session.update',
+                'session': {'audio': {'output': out_cfg}},
             }
         if kind == 'bridge.ask_user.submit' and set(event) == {'type', 'call_id', 'status', 'answers'}:
             call_id = event.get('call_id')
@@ -567,6 +584,16 @@ async def realtime_call(ws: WebSocket):
             and _STT_LANG_RE.fullmatch(raw_stt_lang)
             else None
         )
+        stt_enforce = bool(auth.get('stt_enforce')) and bool(stt_language)
+        raw_tts_lang = str(auth.get('tts_language') or '').strip().lower()
+        tts_language = (
+            raw_tts_lang
+            if raw_tts_lang
+            and raw_tts_lang not in {'auto', 'detect', 'automatic'}
+            and _STT_LANG_RE.fullmatch(raw_tts_lang)
+            else 'auto'
+        )
+        tts_enforce = bool(auth.get('tts_enforce')) and tts_language != 'auto'
 
         protocol = CallProtocol(
             model_info.meta.voice_avatar.gestures if model_info and model_info.meta.voice_avatar else (),
@@ -641,6 +668,9 @@ async def realtime_call(ws: WebSocket):
             transcription_cfg = {'model': config['audio.realtime.transcription_model']}
             if stt_language:
                 transcription_cfg['language'] = stt_language
+                transcription_cfg['enforce'] = stt_enforce
+            else:
+                transcription_cfg['enforce'] = False
 
             session_tools = list(protocol.animation_tools)
             if protocol.enable_ask_user:
@@ -662,7 +692,12 @@ async def realtime_call(ws: WebSocket):
                         },
                         **(config.get('audio.realtime.input_params') or {}),
                     },
-                    'output': {'format': {'type': 'audio/pcm', 'rate': 24000}, 'voice': voice},
+                    'output': {
+                        'format': {'type': 'audio/pcm', 'rate': 24000},
+                        'voice': voice,
+                        'language': tts_language,
+                        'enforce': tts_enforce,
+                    },
                 },
                 'tools': session_tools,
                 'tool_choice': 'auto' if session_tools else 'none',
