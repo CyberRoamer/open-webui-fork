@@ -74,7 +74,7 @@ apply_verified_patch \
   "/app/build/_app/immutable/chunks/B1EqPYAs.js.orig" \
   "/opt/realtime-patch/B1EqPYAs.js" \
   "29d6b2a2e76eff38c3bd7602c006459ed8d19c405eeaa06b28da52b81347e31c" \
-  "609001909ce0833c331f1d20660bbf48733be9ff28a675ca2bc07499e69f1890"
+  "944503aaf46b6b2fb2f94ac2915038c2057b21b3ca0fc603ccfb430c8631dd8e"
 
 apply_verified_patch \
   "CaoI0pp2.js" \
