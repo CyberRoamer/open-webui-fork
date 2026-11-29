@@ -43,7 +43,7 @@ TARGETS: tuple[PatchTarget, ...] = (
         filename="B1EqPYAs.js",
         orig_filename="B1EqPYAs.js.orig",
         expected_orig_sha256="29d6b2a2e76eff38c3bd7602c006459ed8d19c405eeaa06b28da52b81347e31c",
-        expected_patched_sha256="944503aaf46b6b2fb2f94ac2915038c2057b21b3ca0fc603ccfb430c8631dd8e",
+        expected_patched_sha256="24d10e59af12514bd20e581633acfb4520ac4e971b4b1d029f0c8a327057f02f",
     ),
     PatchTarget(
         name="CaoI0pp2.js",
@@ -79,7 +79,7 @@ TARGETS: tuple[PatchTarget, ...] = (
         filename="middleware.py",
         orig_filename="middleware.py.orig",
         expected_orig_sha256="919b4dc69c6356d65ed1198467710f00933de3b08825f5c5b96a5f3d5f066f7d",
-        expected_patched_sha256="8719d03fa3b2fa2c6fd99c01bf49762e8c3af399f18fbe97d9eba6caf1af20bb",
+        expected_patched_sha256="27af135db687dd76dbd37bc4d959830088158f505165d632c6718f221daa7e8",
     ),
     PatchTarget(
         name="headers.py",
@@ -88,7 +88,7 @@ TARGETS: tuple[PatchTarget, ...] = (
         filename="headers.py",
         orig_filename="headers.py.orig",
         expected_orig_sha256="2601a71db5eadd258d5dc89b40023d4c470063357bdeafe939cbcda45a32a432",
-        expected_patched_sha256="7a158f28d1b8f6b9efd6510686f95d4bc0d9a1d8b782dfb0e7f664d0b85bbc51",
+        expected_patched_sha256="0d473be8a33c130bf0c988da3619512fbe862a641686e92de5e1155669e71506",
     ),
     PatchTarget(
         name="audio_init.py",
@@ -97,7 +97,7 @@ TARGETS: tuple[PatchTarget, ...] = (
         filename="audio_init.py",
         orig_filename="audio_init.py.orig",
         expected_orig_sha256="f22233f795444da1773f07043e478b77f915bde5633580a9f231b4eed864dd40",
-        expected_patched_sha256="540b65a4c27a1132461fafc806eb937d9f630dd00e12a1bd1dc8b159915bd5b5",
+        expected_patched_sha256="24954c490a7489d43243c6ce15be5e1bd5e58704f74c015322b3d724960f8851",
     ),
     PatchTarget(
         name="audio_realtime.py",
@@ -106,7 +106,7 @@ TARGETS: tuple[PatchTarget, ...] = (
         filename="audio_realtime.py",
         orig_filename="audio_realtime.py.orig",
         expected_orig_sha256="0226a1501401e08804c3501474de847e454d12f98ae938eb83cfc678e1b4a830",
-        expected_patched_sha256="7d49a2f751407b490d06d3b3c71e15aec48dd599b59b92372f10c9a2dafaef7a",
+        expected_patched_sha256="6b09cf1904d7faba42a5ee9f31deb6c380c8b89d5cb55b8988de5e73b5e0ffbf",
     ),
 )
 

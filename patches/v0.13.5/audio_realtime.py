@@ -51,6 +51,7 @@ Treat gestures as your actions and converse naturally without narrating their im
 """
 
 _STT_LANG_RE = re.compile(r'^[a-z]{2,8}(?:[-_][a-z0-9]{2,8})?$')
+_STT_MODEL_RE = re.compile(r'^[a-zA-Z0-9._-]{1,64}$')
 
 ASK_USER_REALTIME_TOOL = {
     'type': 'function',
@@ -273,6 +274,19 @@ class CallProtocol:
             return {
                 'type': 'session.update',
                 'session': {'audio': {'input': {'transcription': tx}}},
+            }
+        if kind == 'bridge.stt_model' and set(event) <= {'type', 'stt_model'}:
+            raw_model = str(event.get('stt_model') or '').strip()
+            if not raw_model:
+                tx_model = self.transcription_model
+            elif _STT_MODEL_RE.fullmatch(raw_model):
+                self.transcription_model = raw_model
+                tx_model = raw_model
+            else:
+                raise ValueError('Invalid STT model')
+            return {
+                'type': 'session.update',
+                'session': {'audio': {'input': {'transcription': {'model': tx_model}}}},
             }
         if kind == 'bridge.tts_language' and set(event) <= {'type', 'language', 'enforce'}:
             raw_lang = str(event.get('language') or '').strip().lower()
@@ -594,11 +608,13 @@ async def realtime_call(ws: WebSocket):
             else 'auto'
         )
         tts_enforce = bool(auth.get('tts_enforce')) and tts_language != 'auto'
+        raw_stt_model = str(auth.get('stt_model') or ws.headers.get('x-stt-model') or '').strip()
+        stt_model = raw_stt_model if (raw_stt_model and _STT_MODEL_RE.fullmatch(raw_stt_model)) else None
 
         protocol = CallProtocol(
             model_info.meta.voice_avatar.gestures if model_info and model_info.meta.voice_avatar else (),
             enable_ask_user=ask_user_enabled,
-            transcription_model=config.get('audio.realtime.transcription_model'),
+            transcription_model=stt_model or config.get('audio.realtime.transcription_model'),
         )
         model_meta_dict = model_info.meta.model_dump() if model_info and getattr(model_info, 'meta', None) else {}
         override = ModelVoice.model_validate(model_meta_dict.get('voice') or {})
@@ -619,6 +635,8 @@ async def realtime_call(ws: WebSocket):
                 stt_profile = ws.headers.get('x-stt-profile')
                 if stt_profile:
                     headers['X-STT-Profile'] = stt_profile
+                if stt_model:
+                    headers['X-STT-Model'] = stt_model
                 if selected_chat_model and not agent_model:
                     headers['X-Chat-Model'] = selected_chat_model
                 session = await get_session()
@@ -665,7 +683,7 @@ async def realtime_call(ws: WebSocket):
             if session_instructions and protocol.animation_tools:
                 session_instructions = f'{session_instructions}\n{AVATAR_CALL_INSTRUCTIONS}'
 
-            transcription_cfg = {'model': config['audio.realtime.transcription_model']}
+            transcription_cfg = {'model': stt_model or config['audio.realtime.transcription_model']}
             if stt_language:
                 transcription_cfg['language'] = stt_language
                 transcription_cfg['enforce'] = stt_enforce

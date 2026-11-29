@@ -935,18 +935,23 @@ async def _transcribe_openai(request, file_path, filename, languages, file_dir, 
                 or f'owui-stt-{uuid.uuid4().hex[:16]}'
             ),
         }
+        metadata = metadata or {}
+
         stt_profile = request.headers.get('x-stt-profile')
         if stt_profile:
             headers['X-STT-Profile'] = stt_profile
+        stt_model = metadata.get('stt_model') or request.headers.get('x-stt-model')
+        if stt_model:
+            headers['X-STT-Model'] = str(stt_model).strip()
         if user and ENABLE_FORWARD_USER_INFO_HEADERS:
             headers = include_user_info_headers(headers, user)
-
-        metadata = metadata or {}
 
         if metadata.get('speech_coach'):
             try:
                 coach_form = aiohttp.FormData()
                 coach_form.add_field('model', str(await Config.get('audio.stt.model') or 'whisper-1'))
+                if stt_model:
+                    coach_form.add_field('stt_model', str(stt_model).strip())
                 coach_mode = (metadata.get('speech_coach_mode') or 'interactive').strip().lower()
                 is_practice = coach_mode == 'practice' or bool(metadata.get('reference_text'))
                 if is_practice:
@@ -1006,6 +1011,8 @@ async def _transcribe_openai(request, file_path, filename, languages, file_dir, 
 
         for language in languages:
             payload = {'model': await Config.get('audio.stt.model')}
+            if stt_model:
+                payload['stt_model'] = str(stt_model).strip()
             if language and str(language).strip().lower() not in ('auto', 'detect', 'automatic'):
                 payload['language'] = str(language).strip()
                 if metadata.get('enforce_language') and str(metadata.get('enforce_language')).strip().lower() in ('1', 'true', 'yes', 'on'):
@@ -1592,6 +1599,7 @@ async def transcription(
     file: UploadFile = File(...),
     language: Optional[str] = Form(None),
     enforce_language: Optional[str] = Form(None),
+    stt_model: Optional[str] = Form(None),
     speech_coach: Optional[str] = Form(None),
     speech_coach_mode: Optional[str] = Form(None),
     target_language: Optional[str] = Form(None),
@@ -1646,6 +1654,9 @@ async def transcription(
                 metadata['language'] = language
             if enforce_language:
                 metadata['enforce_language'] = enforce_language
+            resolved_stt_model = stt_model or request.headers.get('x-stt-model')
+            if resolved_stt_model:
+                metadata['stt_model'] = resolved_stt_model
             if speech_coach:
                 metadata['speech_coach'] = speech_coach
             if speech_coach_mode:
@@ -1871,3 +1882,45 @@ async def get_available_voices(request) -> dict:
 @router.get('/voices')
 async def get_voices(request: Request, user=Depends(get_verified_user)):
     return {'voices': [{'id': k, 'name': v} for k, v in (await get_available_voices(request)).items()]}
+
+
+@router.get('/capabilities')
+async def get_audio_capabilities(request: Request, user=Depends(get_verified_user)):
+    """Fetch dynamically available STT models and STT/TTS languages via LiteLLM / AI Gateway."""
+    base_url = (
+        (await Config.get('audio.stt.openai.api_base_url'))
+        or (await Config.get('audio.tts.openai.api_base_url'))
+        or ''
+    ).rstrip('/')
+    api_key = (
+        (await Config.get('audio.stt.openai.api_key'))
+        or (await Config.get('audio.tts.openai.api_key'))
+        or ''
+    )
+    if base_url and not base_url.startswith('https://api.openai.com'):
+        try:
+            session = await get_session()
+            _timeout = aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST)
+            req_headers = {'Authorization': f'Bearer {api_key}'} if api_key else {}
+            req_id = request.headers.get('x-request-id') or request.headers.get('x-correlation-id')
+            if req_id:
+                req_headers['X-Request-ID'] = req_id
+            async with session.get(
+                f'{base_url}/audio/capabilities',
+                headers=req_headers,
+                ssl=AIOHTTP_CLIENT_SESSION_SSL,
+                timeout=_timeout,
+            ) as resp:
+                resp.raise_for_status()
+                data = await resp.json()
+                if isinstance(data, dict):
+                    return data
+        except Exception as e:
+            log.warning('Failed to fetch audio capabilities from %s: %s', base_url, e)
+    return {
+        'stt_models': ['large-v3-turbo'],
+        'default_stt_model_english': 'small',
+        'default_stt_model_multilingual': 'large-v3-turbo',
+        'stt_languages': [{'code': '', 'label': 'Auto'}, {'code': 'en', 'label': 'English'}],
+        'tts_languages': [{'code': '', 'label': 'Auto'}, {'code': 'en', 'label': 'English'}],
+    }

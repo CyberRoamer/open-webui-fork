@@ -240,6 +240,8 @@ async def get_headers_and_cookies(
     headers['X-Request-ID'] = str(req_id).strip() if req_id else f'owui-{uuid.uuid4().hex[:16]}'
     if isinstance(metadata, dict) and metadata.get('voice_mode'):
         headers['X-Voice-Mode'] = 'true'
+    if isinstance(metadata, dict) and metadata.get('task'):
+        headers['X-OpenWebUI-Task'] = str(metadata['task']).strip()
 
     return headers, cookies
 

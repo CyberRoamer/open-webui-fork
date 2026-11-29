@@ -3841,6 +3841,18 @@ async def background_tasks_handler(ctx):
         except Exception:
             log.exception('Failed to answer queued messages for chat %s', metadata['chat_id'])
 
+    # Voice mode turns prioritize immediate Slot 0 KV-cache reuse and zero post-turn queue blocking;
+    # suppress follow-ups, title generation (including initial_title_generation before process_chat_payload),
+    # and tags generation during voice sessions.
+    if (
+        (isinstance(metadata, dict) and (
+            metadata.get('voice_mode')
+            or (isinstance(metadata.get('features'), dict) and metadata['features'].get('voice'))
+        ))
+        or (isinstance(form_data, dict) and isinstance(form_data.get('features'), dict) and form_data['features'].get('voice'))
+    ):
+        return
+
     message = None
     messages = []
 
