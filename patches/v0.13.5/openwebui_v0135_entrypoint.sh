@@ -2,13 +2,15 @@
 set -euo pipefail
 
 # Applies SHA-256-verified patches for Open WebUI v0.13.5:
-# 1. B1EqPYAs.js      : Mobile realtime AudioWorklet 44.1/48 kHz resampler + gesture unlock
-# 2. ask_user.py      : Allow 0 or more options (forcing free-form text input when 0)
-# 3. builtin.py       : Allow 0 or more options in ask_user builtin tool + docstring
-# 4. middleware.py    : Disable <think> reasoning + tag voice_mode for Standard Voice only
-# 5. headers.py       : Propagate X-Request-ID and X-Voice-Mode header to LiteLLM
-# 6. audio_init.py    : Propagate X-Request-ID and clean STT language handling
-# 7. audio_realtime.py: Propagate X-Request-ID / X-STT-Profile on Realtime WS bridge
+# 1. B1EqPYAs.js      : Mobile realtime AudioWorklet 44.1/48 kHz resampler + ask_user + Speech Coach + Voice v5
+# 2. CaoI0pp2.js      : TTS Markdown/LaTeX speech sanitizer + sentence splitter
+# 3. ask_user.py      : Allow 0 or more options (forcing free-form text input when 0)
+# 4. builtin.py       : Allow 0 or more options in ask_user builtin tool + docstring
+# 5. middleware.py    : Disable <think> reasoning + tag voice_mode for Standard Voice only
+# 6. headers.py       : Propagate X-Request-ID, X-Voice-Mode, and X-OpenWebUI-Task headers to LiteLLM
+# 7. audio_init.py    : Propagate X-Request-ID/X-STT-Model, Voice v5 capabilities, and Speech Coach routing
+# 8. audio_realtime.py: Propagate X-Request-ID / X-STT-Profile / X-STT-Model on Realtime WS bridge
+# 9. asset_versioner.py: Deterministic transitive .p<8-hex>.js cache-busting over /app/build
 
 apply_verified_patch() {
   local label="$1"

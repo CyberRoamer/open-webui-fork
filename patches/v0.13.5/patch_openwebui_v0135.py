@@ -20,7 +20,7 @@ LOCAL_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_PATCHES_DIR = (
     LOCAL_DIR
     if os.path.isfile(os.path.join(LOCAL_DIR, "B1EqPYAs.js"))
-    else os.path.abspath(os.path.join(LOCAL_DIR, "..", "open-webui-patches", "v0.13.5"))
+    else os.path.abspath(os.path.join(LOCAL_DIR, "..", "patches", "v0.13.5"))
 )
 
 
