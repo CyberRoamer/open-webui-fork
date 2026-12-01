@@ -9,33 +9,26 @@ Validates parameters and tests remote LiteLLM connectivity.
 import os
 import sys
 import argparse
-import urllib.request
-import urllib.error
 import json
 from pathlib import Path
 
 PACKAGE_DIR = Path(__file__).parent.resolve()
+if str(PACKAGE_DIR) not in sys.path:
+    sys.path.insert(0, str(PACKAGE_DIR))
+
+from validate import (  # noqa: E402
+    TIMEOUT_ENV_VARS,
+    ValidationRequestError,
+    ValidationTimeouts,
+    http_request,
+    parse_env_file,
+    resolve_host_reachable_url,
+)
+
 ENV_FILE = PACKAGE_DIR / ".env"
 ENV_TEMPLATE = PACKAGE_DIR / "env.example"
 COMPOSE_TEMPLATE = PACKAGE_DIR / "docker-compose.yml.template"
 COMPOSE_FILE = PACKAGE_DIR / "docker-compose.yml"
-
-
-def parse_env_file(path: Path) -> dict:
-    if not path.exists():
-        return {}
-    config = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        if "=" in line:
-            key, val = line.split("=", 1)
-            val = val.strip()
-            while len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
-                val = val[1:-1].strip()
-            config[key.strip()] = val
-    return config
 
 
 def write_env_file(path: Path, config: dict):
@@ -100,6 +93,14 @@ def write_env_file(path: Path, config: dict):
         f"ANONYMIZED_TELEMETRY={config.get('ANONYMIZED_TELEMETRY', 'false')}",
         f"SCARF_NO_ANALYTICS={config.get('SCARF_NO_ANALYTICS', 'true')}",
     ]
+    configured_validate_vars = [
+        env_var for env_var in TIMEOUT_ENV_VARS.values()
+        if env_var in config and str(config[env_var]).strip() != ""
+    ]
+    if configured_validate_vars:
+        lines.extend(["", "# Validation Suite Timeouts (seconds)"])
+        for env_var in configured_validate_vars:
+            lines.append(f"{env_var}={config[env_var]}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -112,65 +113,87 @@ def generate_compose_file():
 
 def validate_litellm_connectivity(litellm_url: str, api_key: str) -> bool:
     litellm_url = litellm_url.rstrip("/")
-    probe_url = litellm_url
-    if "host.docker.internal" in litellm_url:
-        import socket
-        try:
-            socket.gethostbyname("host.docker.internal")
-        except socket.gaierror:
-            probe_url = litellm_url.replace("host.docker.internal", "172.17.0.1")
-            print(f"[*] Note: Testing host probe via {probe_url} (container will use host.docker.internal)")
+    probe_url = resolve_host_reachable_url(litellm_url)
+    if probe_url != litellm_url:
+        print(f"[*] Note: Testing host probe via {probe_url} (container will use host.docker.internal)")
     print(f"[*] Validating LiteLLM connectivity to: {litellm_url}")
+
+    timeouts = ValidationTimeouts.from_sources(env=os.environ, env_config=parse_env_file(ENV_FILE))
 
     # 1. Health Liveliness
     health_url = f"{probe_url}/health/liveliness"
     try:
-        req = urllib.request.Request(health_url, method="GET")
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            if resp.status == 200:
-                print("    [PASS] Liveliness endpoint reachable")
-            else:
-                print(f"    [WARN] Liveliness endpoint returned HTTP {resp.status}")
-    except Exception as e:
+        status, _, _ = http_request(
+            health_url,
+            connect_timeout=timeouts.connect_timeout,
+            read_timeout=timeouts.health_timeout,
+            operation="LiteLLM Liveliness Check",
+        )
+        if status == 200:
+            print("    [PASS] Liveliness endpoint reachable")
+        else:
+            print(f"    [WARN] Liveliness endpoint returned HTTP {status}")
+    except ValidationRequestError as e:
         print(f"    [FAIL] Liveliness check failed: {e}")
         return False
 
     # 2. Authenticated Model Discovery
     models_url = f"{probe_url}/v1/models"
     try:
-        req = urllib.request.Request(models_url, headers={"Authorization": f"Bearer {api_key}"}, method="GET")
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            count = len(data.get("data", []))
-            print(f"    [PASS] Authentication successful ({count} text/chat models available)")
-    except urllib.error.HTTPError as e:
-        if e.code == 401 or e.code == 403:
-            print(f"    [FAIL] Authentication failed (HTTP {e.code}). Please verify LITELLM_API_KEY.")
-        else:
-            print(f"    [FAIL] Model check failed with HTTP {e.code}: {e.reason}")
-        return False
-    except Exception as e:
+        status, _, body = http_request(
+            models_url,
+            headers={"Authorization": f"Bearer {api_key}"},
+            connect_timeout=timeouts.connect_timeout,
+            read_timeout=timeouts.api_timeout,
+            operation="Authenticated Model Discovery",
+        )
+        if status in (401, 403):
+            print(f"    [FAIL] Authentication failed (HTTP {status}). Please verify LITELLM_API_KEY.")
+            return False
+        if status != 200:
+            print(f"    [FAIL] Model check failed with HTTP {status}")
+            return False
+        data = json.loads(body.decode("utf-8"))
+        count = len(data.get("data", []))
+        print(f"    [PASS] Authentication successful ({count} text/chat models available)")
+    except ValidationRequestError as e:
         print(f"    [FAIL] Failed to reach /v1/models: {e}")
         return False
 
     # 3. Image Discovery Endpoint
     img_models_url = f"{probe_url}/images/v1/models"
     try:
-        req = urllib.request.Request(img_models_url, headers={"Authorization": f"Bearer {api_key}"}, method="GET")
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        status, _, body = http_request(
+            img_models_url,
+            headers={"Authorization": f"Bearer {api_key}"},
+            connect_timeout=timeouts.connect_timeout,
+            read_timeout=timeouts.api_timeout,
+            operation="Image Discovery Check",
+        )
+        if status == 200:
+            data = json.loads(body.decode("utf-8"))
             count = len(data.get("data", []))
             print(f"    [PASS] Image discovery endpoint verified ({count} image models available)")
-    except Exception as e:
+        else:
+            print(f"    [WARN] Image discovery endpoint returned HTTP {status}")
+    except ValidationRequestError as e:
         print(f"    [WARN] Image discovery endpoint check: {e}")
 
     # 4. Speech Voices Catalog Endpoint
     voices_url = f"{probe_url}/v1/audio/voices"
     try:
-        req = urllib.request.Request(voices_url, headers={"Authorization": f"Bearer {api_key}"}, method="GET")
-        with urllib.request.urlopen(req, timeout=8) as resp:
+        status, _, _ = http_request(
+            voices_url,
+            headers={"Authorization": f"Bearer {api_key}"},
+            connect_timeout=timeouts.connect_timeout,
+            read_timeout=timeouts.api_timeout,
+            operation="Speech Voices Catalog Check",
+        )
+        if status == 200:
             print("    [PASS] Speech coach voices catalog endpoint verified")
-    except Exception as e:
+        else:
+            print(f"    [WARN] Voices catalog endpoint returned HTTP {status}")
+    except ValidationRequestError as e:
         print(f"    [WARN] Voices catalog check: {e}")
 
     return True

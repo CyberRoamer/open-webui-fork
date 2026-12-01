@@ -47,6 +47,12 @@ This guide details all configurable parameters supported by the Open WebUI Porta
 | `WEBUI_NAME` | `Open WebUI` | Brand title displayed in the top bar. | Customization |
 | `OPEN_WEBUI_DATA_DIR` | `./data` | Host directory mounted to `/app/backend/data`. | Storage |
 | `CONTAINER_NAME` | `open-webui` | Name of the Docker container. | Runtime |
+| `VALIDATE_CONNECT_TIMEOUT` | `5.0` | TCP/TLS connection timeout (seconds) for `validate.py` and `configure.py --validate`. | Validation |
+| `VALIDATE_HEALTH_TIMEOUT` | `5.0` | Read timeout (seconds) for lightweight healthchecks in `validate.py`. | Validation |
+| `VALIDATE_API_TIMEOUT` | `15.0` | Read timeout (seconds) for discovery, auth, routing, and asset checks in `validate.py`. | Validation |
+| `VALIDATE_TTS_TIMEOUT` | `30.0` | Read timeout (seconds) for TTS synthesis in `validate.py`. | Validation |
+| `VALIDATE_STT_TIMEOUT` | `90.0` | Read timeout (seconds) for Whisper STT and Speech Coach analysis in `validate.py`. | Validation |
+| `VALIDATE_LLM_TIMEOUT` | `300.0` | Read timeout (seconds) for CPU/GPU chat completion inference in `validate.py`. | Validation |
 
 ---
 
