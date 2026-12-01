@@ -43,8 +43,8 @@ This repository includes a self-contained [`Dockerfile`](Dockerfile) and [`docke
    - `AUDIO_REALTIME_TRANSCRIPTION_MODEL` = `whisper-1`
    - `WEBUI_NAME` = `Open WebUI`
 5. Click **Deploy**.
-   - At image build time, `Dockerfile` verifies upstream Open WebUI SHA-256 fingerprints and bakes in the `v0.13.5` mobile realtime (`B1EqPYAs.js`), `ask_user` (`ask_user.py`, `builtin.py`), and voice pipeline (`middleware.py`, `headers.py`, `audio_init.py`, `audio_realtime.py`) patches.
-   - At startup, `coolify_entrypoint.sh` automatically registers the **Speech Coach** tool and syncs `images.connections` in `/app/backend/data/webui.db` once Open WebUI reports healthy.
+   - At image build time, `Dockerfile` verifies upstream Open WebUI v0.13.5 SHA-256 fingerprints, bakes in `patches/v0.13.5/` (`B1EqPYAs.js`, `CaoI0pp2.js`, `ask_user.py`, `builtin.py`, `middleware.py`, `headers.py`, `audio_init.py`, `audio_realtime.py`), and runs `asset_versioner.py` for content-hashed browser module versioning.
+   - At startup, `coolify_entrypoint.sh` automatically verifies patches, re-runs `asset_versioner.py`, and registers canonical `tools/speech_coach_tool.py` (v2.0.0) + syncs `images.connections` in `/app/backend/data/webui.db`. See [`README.md`](README.md) for regenerating JS assets before committing image updates.
 
 ---
 

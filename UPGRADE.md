@@ -6,13 +6,13 @@ This runbook describes the procedure for upgrading Open WebUI container images w
 
 ## 1. Upgrade Philosophy & Compatibility
 
-Open WebUI v0.13.4 runs on the pinned upstream image `ghcr.io/open-webui/open-webui:v0.13.4` paired with a **single SHA-256-verified frontend compatibility patch** (`patches/v0.13.4/BnHPywC-.js`) for mobile realtime voice (44.1/48 kHz native AudioContext resampling and user-gesture audio unlock):
+Open WebUI **`v0.13.5`** runs on the pinned upstream image `ghcr.io/open-webui/open-webui:v0.13.5` paired with **canonical SHA-256-verified compatibility patches** in `patches/v0.13.5/` (rebuilt deterministically via `scripts/` — see [`README.md`](README.md)):
 
-1. **Automatic Startup Patching & Upstream Safety:** `patches/v0.13.4/openwebui_realtime_entrypoint.sh` checks the container bundle's SHA-256 at boot. It patches only the exact known v0.13.4 bundle (`d2359a68d087ee9a7ab52895653e4f27f40b64f90f0ede8a0eb5c77729dbf33c` → `d5e4d07cfd5d13b4dfe0aa0d0dcb261ef2296d0ca6484f8ffcc7ac89187f67ab`), backs up `.orig`, and swaps atomically. When upgrading to a newer Open WebUI release (e.g., `v0.14.0+`) where `BnHPywC-.js` is absent or has a different hash, the entrypoint **refuses to overwrite** any unexpected bundle.
-2. **Legacy v0.11.1 Patches Retired:** No Python routers (`audio.py`, `images.py`) or v0.11.1 JS chunks (`D5GoHi-U.js`, `34.DRvNJD_W.js`, `fwivdHaq.js`) are patched in v0.13.4.
+1. **Automatic Startup Patching & Upstream Safety:** `patches/v0.13.5/openwebui_v0135_entrypoint.sh` (bind-mount deployments) and `patches/v0.13.5/coolify_entrypoint.sh` (self-contained image builds) check every target file's SHA-256 at boot (`B1EqPYAs.js`, `CaoI0pp2.js`, `ask_user.py`, `builtin.py`, `middleware.py`, `headers.py`, `audio_init.py`, `audio_realtime.py`), back up `.orig` baselines, run `asset_versioner.py`, and swap atomically. When upgrading to a newer Open WebUI release (e.g., `v0.14.0+`) where chunk hashes differ, the entrypoint **refuses to overwrite** any unexpected file.
+2. **Legacy Migration History (`v0.11.1` -> `v0.13.4` -> `v0.13.5`):** Legacy v0.11.1 router/bundle patches (`optional-patches/legacy_v0.11.1/`) are retired; the previous v0.13.4 single-chunk AudioWorklet patch (`patches/v0.13.4/BnHPywC-.js`) is archived in `patches/v0.13.4/` for historical v0.13.4 rollback only.
 3. **Database Backward Compatibility:** Open WebUI uses Alembic for automatic schema migrations upon startup.
-4. **Persistent Custom Tools:** Custom tools (`speech_coach` v2.0.0) and their Valves reside in `webui.db` inside the persistent volume (`OPEN_WEBUI_DATA_DIR`).
-5. **Idempotent Re-registration:** Running `install.sh` or `register_tool.py` safely syncs tool code, metadata (`2.0.0`), and Valves without creating duplicates.
+4. **Persistent Custom Tools:** Custom tools (`speech_coach` v2.0.0 from `tools/speech_coach_tool.py`) and their Valves reside in `webui.db` inside the persistent volume (`OPEN_WEBUI_DATA_DIR`).
+5. **Idempotent Re-registration:** Running `install.sh` or `tools/register_tool.py` safely syncs tool code, metadata (`2.0.0`), and Valves without creating duplicates.
 
 ---
 
@@ -115,15 +115,15 @@ All 14 tests must pass:
 
 ## 4. Rollback Procedure
 
-### A. Rollback Only the v0.13.4 Mobile Realtime Frontend Patch (Live Container)
+### A. Rollback Only the v0.13.5 Runtime Patches (Live Container)
 
 ```bash
-python3 patches/v0.13.4/patch_openwebui_v0134_realtime.py --status
-python3 patches/v0.13.4/patch_openwebui_v0134_realtime.py --rollback
+python3 patches/v0.13.5/patch_openwebui_v0135.py --status
+python3 patches/v0.13.5/patch_openwebui_v0135.py --rollback
 # Reapply if needed:
-python3 patches/v0.13.4/patch_openwebui_v0134_realtime.py --patch
+python3 patches/v0.13.5/patch_openwebui_v0135.py --patch
 ```
-Note: `--rollback` verifies the preserved `.orig` backup (`d2359a68...`), swaps atomically, and fails nonzero if no valid original backup is available. To disable automatic patching across container recreations, remove the `entrypoint` and `/opt/realtime-patch/*` mounts from `docker-compose.yml`.
+Note: `--rollback` restores versioned static assets via `asset_versioner.py --rollback` and verifies `.orig` checksums before restoring each file cleanly. For archived `v0.13.4` deployments, `patches/v0.13.4/patch_openwebui_v0134_realtime.py` remains available. To disable automatic patching across container recreations, remove the `entrypoint` and `/opt/realtime-patch/*` mounts from `docker-compose.yml`.
 
 ### B. Full Container & Database Rollback
 

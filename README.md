@@ -68,49 +68,87 @@ python3 configure.py \
 ./install.sh
 ```
 
-### Step 3: Verify All 14 Integration Targets
+### Step 3: Verify Integration Targets (`13` core, `15` with `--openwebui-url` / `PORT`)
 ```bash
 python3 validate.py
 ```
 
 ---
 
-## 3. Package File Structure
+## 3. Canonical Patch Ownership, Package Layout & Build Sequence
+
+`/mnt/ai-docker/open-webui-portable` is the **single canonical source of truth** for Open WebUI **`v0.13.5`** packaging, frontend/backend overrides (`patches/v0.13.5/`), JavaScript patch builders (`scripts/`), and Speech Coach v2.0.0 tooling (`tools/`).
 
 ```
 open-webui-portable/
-├── README.md                      # Package overview and setup guide (this file)
+├── README.md                      # Architecture, build order, validation, and setup guide
 ├── INSTALL.md                     # Step-by-step deployment guide
 ├── CONFIGURATION.md               # Detailed configuration guide for all parameters
 ├── UPGRADE.md                     # Version upgrade runbook and rollback procedure
 ├── TROUBLESHOOTING.md             # Common deployment, connectivity, and auth resolutions
-├── .gitignore                     # Git ignore rules (prevents committing secrets or databases)
+├── COOLIFY_DEPLOY.md              # Standalone Dockerfile & Coolify deployment guide
+├── Dockerfile                     # Self-contained Open WebUI v0.13.5 portable image build
+├── .gitignore                     # Git ignore rules (preserves tracked *.orig baselines)
 ├── env.example                    # Template environment file with variable definitions
-├── docker-compose.yml.template    # Docker Compose template for Open WebUI v0.13.4
+├── docker-compose.yml.template    # Docker Compose template for Open WebUI v0.13.5
+├── docker-compose.coolify.yml     # Coolify Docker Compose build stack
 ├── install.sh                     # Automated, idempotent installer script
 ├── configure.py                   # CLI and interactive configuration manager
-├── validate.py                    # 15-target automated integration validation suite
+├── validate.py                    # Automated integration validation suite (13 core + 2 UI checks)
 ├── patches/
-│   └── v0.13.4/
-│       ├── BnHPywC-.js            # Patched v0.13.4 realtime AudioWorklet bundle (mobile resampler + unlock)
-│       ├── BnHPywC-.js.orig       # Verified original v0.13.4 upstream bundle backup
-│       ├── openwebui_realtime_entrypoint.sh  # Idempotent startup patcher with SHA-256 verification
-│       └── patch_openwebui_v0134_realtime.py # CLI patch/status/rollback utility
+│   ├── v0.13.5/                   # Canonical runtime overrides + upstream .orig baselines
+│   │   ├── B1EqPYAs.js(.orig)     # CallOverlay/Chat bundle (AskUser, Speech Coach V2, Voice v4/v5)
+│   │   ├── CaoI0pp2.js(.orig)     # TTS Markdown/LaTeX speech sanitizer + sentence splitter
+│   │   ├── ask_user.py(.orig)     # Zero-or-more options ask_user normalization
+│   │   ├── builtin.py(.orig)      # Builtin ask_user tool validation + schema
+│   │   ├── middleware.py(.orig)   # Standard voice_mode tagging & Speech Coach system prompts
+│   │   ├── headers.py(.orig)      # X-Request-ID, X-Voice-Mode, X-OpenWebUI-Task propagation
+│   │   ├── audio_init.py(.orig)   # STT language/model/Speech Coach /speech-analysis routing
+│   │   ├── audio_realtime.py(.orig) # Realtime WS bridge headers & bridge.stt_model events
+│   │   ├── asset_versioner.py     # Deterministic transitive .p<8hex>.js cache-busting rewriter
+│   │   ├── openwebui_v0135_entrypoint.sh # Mount-based SHA-256 startup patcher
+│   │   ├── coolify_entrypoint.sh  # Image-baked startup patcher + Speech Coach/images bootstrap
+│   │   └── patch_openwebui_v0135.py # CLI --status / --patch / --rollback utility
+│   └── v0.13.4/                   # Archived v0.13.4 patch set (preserved for historical rollback)
+├── scripts/                       # Canonical deterministic JS patch builders & verification driver
+│   ├── rebuild_and_verify.py      # Rebuilds both JS bundles from .orig and verifies parity/idempotency
+│   ├── build_openwebui_v0135_call_askuser_patch.py        # B1EqPYAs.js Step 1
+│   ├── build_openwebui_v0135_speech_coach_patch.py      # B1EqPYAs.js Step 2 (V1)
+│   ├── build_openwebui_v0135_voice_fixes_patch.py       # B1EqPYAs.js Step 3 (Voice V2)
+│   ├── build_openwebui_v0135_voice_remediation_patch.py # B1EqPYAs.js Step 4 (Voice V3)
+│   ├── build_openwebui_v0135_speech_coach_v2_patch.py   # B1EqPYAs.js Step 5 (Speech Coach V2)
+│   ├── build_openwebui_v0135_voice_v4_patch.py          # B1EqPYAs.js Step 6 (Voice V4)
+│   ├── build_openwebui_v0135_voice_v5_patch.py          # B1EqPYAs.js Step 7 (Voice V5, idempotent)
+│   └── build_openwebui_v0135_tts_sanitizer_patch.py     # CaoI0pp2.js TTS sanitizer builder
 ├── tools/
-│   ├── speech_coach_tool.py       # Speech Coach v2.0.0 custom tool source with Valves
+│   ├── speech_coach_tool.py       # Canonical Speech Coach v2.0.0 custom tool with Valves
 │   ├── register_tool.py           # Tool registration script (DB & API modes)
 │   └── valves.example.json        # Reference Valves configuration JSON
-└── optional-patches/
-    ├── README.md                  # Evolution report: retired v0.11.1 patches vs v0.13.4 mobile patch
-    ├── legacy_v0.11.1/            # Archived v0.11.1 patches (for reference/audit only)
-    │   ├── 34.DRvNJD_W.js
-    │   ├── D5GoHi-U.js
-    │   ├── audio.py
-    │   ├── fwivdHaq.js
-    │   └── images.py
-    └── realtime_voice/
-        └── patch_openwebui_realtime.py  # Standalone legacy v0.11.1 CallOverlay patcher
+├── tests/
+│   └── test_js_patch_pipeline.py  # Regression tests for 8-builder determinism & Step 7 idempotency
+└── optional-patches/              # Archived legacy v0.11.1 patches (retired)
 ```
+
+### JavaScript Build Order, Regeneration & Packaging Validation
+
+1. **Sequential `B1EqPYAs.js` pipeline** (applied in order from `patches/v0.13.5/B1EqPYAs.js.orig`):
+   1. `scripts/build_openwebui_v0135_call_askuser_patch.py` (`/*OWUI_STANDARD_VOICE_ASK_USER_V1*/`)
+   2. `scripts/build_openwebui_v0135_speech_coach_patch.py` (`/*OWUI_SPEECH_COACH_V1*/`)
+   3. `scripts/build_openwebui_v0135_voice_fixes_patch.py` (`/*OWUI_VOICE_FIXES_V2*/`)
+   4. `scripts/build_openwebui_v0135_voice_remediation_patch.py` (`/*OWUI_VOICE_REMEDIATION_V3*/`)
+   5. `scripts/build_openwebui_v0135_speech_coach_v2_patch.py` (`/*OWUI_SPEECH_COACH_V2*/`, embeds `sttModel` in `__owuiTranscribeCoach`)
+   6. `scripts/build_openwebui_v0135_voice_v4_patch.py` (`/*OWUI_VOICE_V4*/`)
+   7. `scripts/build_openwebui_v0135_voice_v5_patch.py` (`/*OWUI_VOICE_V5*/`, handles both 4-arg and Step-5 5-arg `__owuiTranscribeCoach` idempotently while strictly enforcing all remaining hunks)
+2. **TTS sanitizer bundle**: `scripts/build_openwebui_v0135_tts_sanitizer_patch.py` transforms `patches/v0.13.5/CaoI0pp2.js.orig` -> `patches/v0.13.5/CaoI0pp2.js`.
+3. **Regenerate & verify offline** (works from any directory):
+   ```bash
+   python3 scripts/rebuild_and_verify.py --require-node         # dry-run rebuild, 2-pass idempotency & SHA-256 parity
+   python3 scripts/rebuild_and_verify.py --write --require-node # regenerate B1EqPYAs.js & CaoI0pp2.js in place
+   python3 -m unittest discover -s tests -p "test_*.py" -v      # run builder pipeline & Step 7 regression tests
+   ```
+4. **Package & deploy**:
+   - **Self-contained image**: `docker build -t open-webui-portable:v0.13.5 .` (or deploy `docker-compose.coolify.yml`; see [`COOLIFY_DEPLOY.md`](COOLIFY_DEPLOY.md)). Bakes `patches/v0.13.5/` + `tools/` and uses `coolify_entrypoint.sh`.
+   - **Bind-mount compose**: `./install.sh` generates `docker-compose.yml` from `docker-compose.yml.template`, mounting `patches/v0.13.5/` and `openwebui_v0135_entrypoint.sh`, registers `tools/speech_coach_tool.py`, and verifies via `patches/v0.13.5/patch_openwebui_v0135.py --status` and `python3 validate.py`.
 
 ---
 

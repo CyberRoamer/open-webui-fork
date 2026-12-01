@@ -3,8 +3,8 @@
 This directory contains legacy and optional patch artifacts from earlier iterations of our Open WebUI deployment (specifically Open WebUI v0.11.1), retained for auditability, historical reference, and emergency backward compatibility.
 
 > [!IMPORTANT]
-> **Production Open WebUI v0.13.4 retires all legacy v0.11.1 backend/frontend patches** (`audio.py`, `images.py`, `D5GoHi-U.js`, `34.DRvNJD_W.js`, `fwivdHaq.js`).
-> For v0.13.4 mobile realtime voice compatibility (44.1/48 kHz native AudioContext resampling + user-gesture audio unlock), the active deployment uses the single SHA-256-verified patch in `patches/v0.13.4/` (`BnHPywC-.js` + `openwebui_realtime_entrypoint.sh`). All model separation, speech coaching, realtime signaling, image generation, and audio routing are mediated cleanly through LiteLLM.
+> **Production Open WebUI `v0.13.5` (and previously `v0.13.4`) retires all legacy `v0.11.1` backend/frontend patches** (`audio.py`, `images.py`, `D5GoHi-U.js`, `34.DRvNJD_W.js`, `fwivdHaq.js`).
+> Active `v0.13.5` patches and `.orig` baselines live in `patches/v0.13.5/` (built via `scripts/` — see [`../README.md`](../README.md)). `patches/v0.13.4/` is retained solely as historical `v0.13.4` mobile realtime compatibility archival material. All model separation, speech coaching, realtime signaling, image generation, and audio routing are mediated cleanly through LiteLLM.
 
 ---
 

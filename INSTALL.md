@@ -35,8 +35,9 @@ cd /opt/open-webui-portable
 
 # Ensure helper scripts have execution permissions
 chmod +x install.sh configure.py validate.py tools/register_tool.py \
-    patches/v0.13.4/patch_openwebui_v0134_realtime.py \
-    patches/v0.13.4/openwebui_realtime_entrypoint.sh
+    patches/v0.13.5/patch_openwebui_v0135.py \
+    patches/v0.13.5/openwebui_v0135_entrypoint.sh \
+    scripts/rebuild_and_verify.py
 ```
 
 ---
@@ -115,25 +116,27 @@ Execute the portable installer:
 1. **Preflight Checks:** Validates Docker, Docker Compose, and Python 3 availability.
 2. **LiteLLM Connectivity Test:** Tests `/health/liveliness`, authenticated model discovery (`/v1/models`), image discovery (`/images/v1/models`), and speech voices catalog (`/v1/audio/voices`).
 3. **Deployment Manifest Generation:** Synchronizes `docker-compose.yml` with `.env` settings.
-4. **Container Boot & Automatic Patch Application:** Starts `open-webui` (`ghcr.io/open-webui/open-webui:v0.13.4`) via `patches/v0.13.4/openwebui_realtime_entrypoint.sh`, which verifies SHA-256 fingerprints, preserves `.orig`, and atomically deploys the mobile realtime compatibility patch (`BnHPywC-.js`).
+4. **Container Boot & Automatic Patch Application:** Starts `open-webui` (`ghcr.io/open-webui/open-webui:v0.13.5`) via `patches/v0.13.5/openwebui_v0135_entrypoint.sh`, which verifies upstream SHA-256 fingerprints, preserves `.orig` backups, deploys the canonical v0.13.5 frontend/backend overrides (`B1EqPYAs.js`, `CaoI0pp2.js`, `ask_user.py`, `builtin.py`, `middleware.py`, `headers.py`, `audio_init.py`, `audio_realtime.py`), and runs `asset_versioner.py` for transitive `.p<8hex>.js` cache-busting.
 5. **Health Wait:** Waits for Open WebUI's HTTP health check to succeed (up to 120s for initial model pull).
-6. **Realtime Mobile Patch Verification:** Verifies `BnHPywC-.js` SHA-256 inside the running container via `patches/v0.13.4/patch_openwebui_v0134_realtime.py --status`.
-7. **Speech Coach Registration:** Automatically injects `speech_coach_tool.py` (v2.0.0) into the SQLite database and configures Valves (`litellm_base_url`, paths, key, timeout).
+6. **v0.13.5 Patch Verification:** Verifies all 8 patched targets inside the running container via `patches/v0.13.5/patch_openwebui_v0135.py --status`.
+7. **Speech Coach Registration:** Automatically injects canonical `tools/speech_coach_tool.py` (v2.0.0) into the SQLite database and configures Valves (`litellm_base_url`, paths, key, timeout).
 8. **Image Connection Initialization:** Idempotently seeds `images.connections` in the container database to link to LiteLLM's `/images/v1` routes without duplicating entries.
 9. **Idempotency Guarantee:** Can be run repeatedly without duplicating tools or corrupting configuration.
+
+*(See [`README.md`](README.md) if you need to regenerate patched JS bundles from `.orig` sources via `scripts/rebuild_and_verify.py`.)*
 
 ---
 
 ## 5. Post-Installation Verification
 
-Run the automated validation suite to verify all 15 integration targets:
+Run the automated validation suite to verify all 15 integration targets (13 core LiteLLM/Gateway checks + 2 Open WebUI bundle/health checks):
 
 ```bash
 python3 validate.py
 ```
 
 Expected output includes:
-- LiteLLM authentication, text/image model separation, chat, TTS, STT, Speech Coach, Realtime WebSocket handshake, image generation reachability, credential isolation, 3-tier routing, Open WebUI healthcheck, and verified `BnHPywC-.js` SHA-256.
+- LiteLLM authentication, text/image model separation, chat, TTS, STT, Speech Coach, Realtime WebSocket handshake, image generation reachability, credential isolation, 3-tier routing, Open WebUI healthcheck, and verified v0.13.5 `B1EqPYAs.js` + versioned `CaoI0pp2.p*.js` asset graph.
 
 ---
 

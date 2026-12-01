@@ -131,12 +131,12 @@ python3 validate.py
 ### Issue 8: Realtime Voice Audio Fails on Mobile Browsers (44.1 / 48 kHz or Suspended AudioContext)
 
 * **Symptom:** Desktop realtime calls work, but mobile Safari / Chrome throws an AudioWorklet sample-rate error or plays no audio until tapped.
-* **Root Cause:** Upstream Open WebUI v0.13.4 hardcodes `new AudioContext({sampleRate: 24000})`, which fails or requires gesture unlock on mobile hardware locked to 44.1/48 kHz.
+* **Root Cause:** Unpatched upstream Open WebUI constructs `new AudioContext({sampleRate: 24000})`, which fails or requires gesture unlock on mobile hardware locked to 44.1/48 kHz.
 * **Verification & Resolution:**
-  1. Confirm the v0.13.5 compatibility patches are active in the container:
+  1. Confirm the canonical v0.13.5 compatibility patches are active in the container:
      ```bash
      python3 patches/v0.13.5/patch_openwebui_v0135.py --status
      ```
-     Expected: `[PATCHED] B1EqPYAs.js (sha256=9e5e7c554ede4572644a53c7b839ab9e371b91a6a3194161d6734c6863f2c0e9, ...)` plus `[PATCHED]` for `ask_user.py`, `builtin.py`, `middleware.py`, `headers.py`, `audio_init.py`, and `audio_realtime.py`.
-  2. Check startup hook logs (`docker logs open-webui | grep v0135-patch`) and ensure `docker-compose.yml` mounts all 7 patch files plus `openwebui_v0135_entrypoint.sh` from `./patches/v0.13.5/`.
+     Expected: `[PATCHED] B1EqPYAs.js (sha256=9a911a4e69218ee83d7fd9b32de5b895f25286cf0a9f64ab0ebba27d39e438a4, ...)` plus `[PATCHED]` for `CaoI0pp2.js`, `ask_user.py`, `builtin.py`, `middleware.py`, `headers.py`, `audio_init.py`, and `audio_realtime.py`.
+  2. Check startup hook logs (`docker logs open-webui | grep v0135-patch`) and ensure `docker-compose.yml` mounts all 9 files in `patches/v0.13.5/` (8 patched targets + `asset_versioner.py`) plus `patches/v0.13.5/openwebui_v0135_entrypoint.sh` (or uses the `Dockerfile`-built image).
   3. If `validate.py` fails the bundle checksum check on a non-v0.13.5 image, verify whether the container image tag was changed from `ghcr.io/open-webui/open-webui:v0.13.5`; the patcher intentionally refuses to overwrite unknown bundles.
