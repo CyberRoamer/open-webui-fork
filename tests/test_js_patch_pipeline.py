@@ -70,14 +70,15 @@ class TestOpenWebUIV0135PatchPipeline(unittest.TestCase):
         for required_v5 in (
             "/*OWUI_VOICE_V5*/",
             'stt_model:d.sttModel||""',
-            "setSttModel(m0)",
-            'sttModel:String(c()?.audio?.stt?.whisperModel||(sL==="en"?"small":"large-v3-turbo")).trim()',
+            "setSttModel(m0){if(this.connected)",
+            'sttModel:String(c()?.audio?.stt?.whisperModel||"").trim()',
             'data-testid="call-stt-model"',
+            'Auto (Active STT Preset)',
             "_setSttModel=async v=>",
             "_setRtSttModel=async v0=>",
             "_effSttModel=",
             "_effRtSttModel=",
-            'if(_mSel&&mv&&_mSel.value!==mv)_mSel.value=mv;',
+            'if(_mSel&&_mSel.value!==mv)_mSel.value=mv;',
         ):
             self.assertIn(required_v5, after_v5, f"Missing Step 7 hunk output: {required_v5}")
 

@@ -1941,6 +1941,7 @@ async def get_audio_capabilities(request: Request, user=Depends(get_verified_use
             log.warning('Failed to fetch audio capabilities from %s: %s', base_url, e)
     return {
         'stt_models': ['large-v3-turbo'],
+        'stt_presets': [{'id': 'default-stt', 'display_name': 'Default STT Preset', 'provider': 'local', 'is_active_stt': True}],
         'default_stt_model_english': 'small',
         'default_stt_model_multilingual': 'large-v3-turbo',
         'stt_languages': [{'code': '', 'label': 'Auto'}, {'code': 'en', 'label': 'English'}],

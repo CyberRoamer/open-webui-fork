@@ -341,7 +341,8 @@ class CallProtocol:
         if kind == 'bridge.stt_model' and set(event) <= {'type', 'stt_model'}:
             raw_model = str(event.get('stt_model') or '').strip()
             if not raw_model:
-                tx_model = self.transcription_model
+                self.transcription_model = 'whisper-1'
+                tx_model = 'whisper-1'
             elif _STT_MODEL_RE.fullmatch(raw_model):
                 self.transcription_model = raw_model
                 tx_model = raw_model

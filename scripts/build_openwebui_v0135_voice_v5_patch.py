@@ -27,24 +27,31 @@ PATCH_MARKER = "/*OWUI_VOICE_V5*/"
 CAPS_HELPER_JS = (
     '/*OWUI_VOICE_V5*/(()=>{if(typeof window==="undefined"||window.__owuiVoiceCapsInit)return;'
     'window.__owuiVoiceCapsInit=!0;window.__owuiAudioCapsCache=null;window.__owuiAudioCapsPromise=null;'
-    'window.__owuiResolveDefaultSttModel=(lang,caps)=>{const n=String(lang??"").trim().toLowerCase();'
-    'const dEn=caps?.default_stt_model_english||"small",dMu=caps?.default_stt_model_multilingual||"large-v3-turbo";'
-    'return n==="en"?dEn:dMu};'
-    'window.__owuiPickEffectiveSttModel=(saved,lang,caps)=>{const list=Array.isArray(caps?.stt_models)&&caps.stt_models.length?caps.stt_models:null;'
-    'const m=String(saved||"").trim();if(m&&(!list||list.includes(m)))return m;return window.__owuiResolveDefaultSttModel(lang,caps)};'
+    'window.__owuiResolveDefaultSttModel=(lang,caps)=>"";'
+    'window.__owuiPickEffectiveSttModel=(saved,lang,caps)=>{'
+    'const presets=Array.isArray(caps?.stt_presets)?caps.stt_presets.map(p=>typeof p==="string"?p.trim():String(p?.id||"").trim()).filter(Boolean):[];'
+    'const raw=Array.isArray(caps?.stt_models)?caps.stt_models.map(m=>String(m||"").trim()).filter(Boolean):[];'
+    'const list=(presets.length||raw.length)?[...presets,...raw]:null;'
+    'const m=String(saved||"").trim();if(m&&(!list||list.includes(m)))return m;return ""};'
     'window.__owuiFillLangSelect=(el,items,curVal,fallbackArr)=>{if(!el)return;'
     'const rows=(Array.isArray(items)&&items.length)?items.map(it=>Array.isArray(it)?[String(it[0]??""),String(it[1]??it[0]??"")]:[String(it?.code??""),String(it?.label??it?.code??"")]):fallbackArr;'
     'const seen=new Set,norm=[];for(const[v0,l0]of rows){if(seen.has(v0))continue;seen.add(v0);norm.push([v0,l0])}'
     'if(!seen.has(""))norm.unshift(["","Auto"]);el.replaceChildren();'
     'for(const[v0,l0]of norm){const op=document.createElement("option");op.value=v0;op.textContent=l0;el.appendChild(op)}'
     'const target=String(curVal??"").trim().toLowerCase();if(seen.has(target)||target==="")el.value=target};'
-    'window.__owuiFillModelSelect=(el,models,curVal)=>{if(!el)return;'
-    'const arr=(Array.isArray(models)&&models.length)?models:["small","large-v3-turbo","base.en"];'
+    'window.__owuiFillModelSelect=(el,capsOrArr,curVal)=>{if(!el)return;'
+    'const isObj=capsOrArr&&!Array.isArray(capsOrArr)&&typeof capsOrArr==="object";'
+    'const presets=isObj&&Array.isArray(capsOrArr.stt_presets)?capsOrArr.stt_presets:[];'
+    'const raw=isObj?(Array.isArray(capsOrArr.stt_models)?capsOrArr.stt_models:[]):(Array.isArray(capsOrArr)?capsOrArr:[]);'
     'const target=String(curVal||"").trim(),seen=new Set;el.replaceChildren();'
-    'for(const m0 of arr){const s0=String(m0||"").trim();if(!s0||seen.has(s0))continue;seen.add(s0);'
-    'const op=document.createElement("option");op.value=s0;op.textContent=s0;el.appendChild(op)}'
+    'const activeId=isObj?String(capsOrArr.active_stt_preset||"").trim():"";'
+    'const autoOp=document.createElement("option");autoOp.value="";autoOp.textContent=activeId?`Auto (${activeId})`:"Auto (Active STT Preset)";el.appendChild(autoOp);'
+    'const addGrp=(label,items)=>{const rows=[];for(const it of items){const id=typeof it==="string"?it.trim():String(it?.id||"").trim();if(!id||seen.has(id))continue;seen.add(id);'
+    'const lbl=typeof it==="object"&&(it?.display_name||it?.name)?`${it.display_name||it.name} (${id})`:id;rows.push([id,lbl])}if(!rows.length)return;'
+    'const grp=document.createElement("optgroup");grp.label=label;for(const[val,txt]of rows){const op=document.createElement("option");op.value=val;op.textContent=txt;grp.appendChild(op)}el.appendChild(grp)};'
+    'addGrp("STT Presets",presets);addGrp("Raw Artifacts",raw);'
     'if(target&&!seen.has(target)){const op=document.createElement("option");op.value=target;op.textContent=target;el.appendChild(op)}'
-    'if(target)el.value=target;else if(el.options.length>0)el.selectedIndex=0};'
+    'el.value=target};'
     'window.__owuiGetAudioCaps=async(force=!1)=>{if(!force&&window.__owuiAudioCapsCache)return window.__owuiAudioCapsCache;'
     'if(!force&&window.__owuiAudioCapsPromise)return window.__owuiAudioCapsPromise;'
     'const hdrs={Accept:"application/json"};if(typeof localStorage<"u"&&localStorage.token)hdrs.Authorization=`Bearer ${localStorage.token}`;'
@@ -126,11 +133,11 @@ def apply_voice_v5_patch(content: str) -> str:
     old_c2_set = 'setTtsLanguage(o,e0){if(this.connected)this.send({type:"bridge.tts_language",language:o||"auto",...(e0!==void 0?{enforce:Boolean(e0)}:{})})}'
     new_c2_set = (
         'setTtsLanguage(o,e0){if(this.connected)this.send({type:"bridge.tts_language",language:o||"auto",...(e0!==void 0?{enforce:Boolean(e0)}:{})})}'
-        'setSttModel(m0){if(this.connected&&m0)this.send({type:"bridge.stt_model",stt_model:String(m0)})}'
+        'setSttModel(m0){if(this.connected)this.send({type:"bridge.stt_model",stt_model:String(m0||"")})}'
     )
     content = _replace_once(content, old_c2_set, new_c2_set, "C2 setSttModel")
 
-    # 3. Chat -> C2 context sttModel
+    # 3. Chat -> C2 context sttModel (Option A defaults to Auto "" so Active STT Preset resolves cleanly)
     old_c2_ctx = (
         'sttLanguage:sL,sttEnforce:sL!=="auto"&&Boolean(c()?.audio?.stt?.enforceLanguage),'
         'ttsLanguage:tL,ttsEnforce:tL!=="auto"&&Boolean(c()?.audio?.tts?.enforceLanguage),'
@@ -138,7 +145,7 @@ def apply_voice_v5_patch(content: str) -> str:
     new_c2_ctx = (
         'sttLanguage:sL,sttEnforce:sL!=="auto"&&Boolean(c()?.audio?.stt?.enforceLanguage),'
         'ttsLanguage:tL,ttsEnforce:tL!=="auto"&&Boolean(c()?.audio?.tts?.enforceLanguage),'
-        'sttModel:String(c()?.audio?.stt?.whisperModel||(sL==="en"?"small":"large-v3-turbo")).trim(),'
+        'sttModel:String(c()?.audio?.stt?.whisperModel||"").trim(),'
     )
     content = _replace_once(content, old_c2_ctx, new_c2_ctx, "Chat C2 context sttModel")
 
@@ -199,12 +206,9 @@ def apply_voice_v5_patch(content: str) -> str:
         '_setSttModel=async v=>{const next=String(v||"").trim();r(_sttModelLocal,next);me()?.setSttModel?.(next);await _persistAudio({stt:{whisperModel:next}})},'
         '_setSttLang=async v=>{const next=_sttNorm(v);r(_sttLocal,next);me()?.setSttLanguage?.(next||"auto",next?Boolean(e(_sttEnforce)):!1);'
         'if(typeof window<"u")window.__owuiSyncCoachLangFromStt?.(next);'
-        'const cp=window.__owuiAudioCapsCache,dEn=cp?.default_stt_model_english||"small",dMu=cp?.default_stt_model_multilingual||"large-v3-turbo",curM=String(e(_sttModelLocal)||"").trim();'
-        'let nxtM=curM;if(next==="en"&&(!curM||curM===dMu))nxtM=dEn;else if(next!=="en"&&(!curM||curM===dEn||curM.endsWith(".en")))nxtM=dMu;'
-        'const sttUpd={language:next};if(nxtM!==curM){r(_sttModelLocal,nxtM);me()?.setSttModel?.(nxtM);sttUpd.whisperModel=nxtM}'
-        'await _persistAudio({stt:sttUpd})},'
+        'await _persistAudio({stt:{language:next}})},'
     )
-    content = _replace_once(content, old_g4_signals, new_g4_signals, "G4 _sttModelLocal + smart language switching")
+    content = _replace_once(content, old_g4_signals, new_g4_signals, "G4 _sttModelLocal Option A preset-first switching")
 
     # 6. Standard STT _owuiTranscribeStd + zt forwarding stt_model
     old_g4_std_tx = (
@@ -284,7 +288,7 @@ def apply_voice_v5_patch(content: str) -> str:
         'const _applyG4Caps=cp=>{const lv0=_sttNorm(e(_sttLocal)),tl0=_sttNorm(e(_ttsLocal)),mv0=_effSttModel(cp);'
         'window.__owuiFillLangSelect(_sel,cp?.stt_languages,lv0,_STT_LANGS);'
         'window.__owuiFillLangSelect(_tSel,cp?.tts_languages,tl0,_TTS_LANGS);'
-        'window.__owuiFillModelSelect(_mSel,cp?.stt_models,mv0)};'
+        'window.__owuiFillModelSelect(_mSel,cp,mv0)};'
         '_applyG4Caps(window.__owuiAudioCapsCache);'
         'window.__owuiGetAudioCaps().then(cp=>{cp&&_applyG4Caps(cp)});'
         '_sel&&S("change",_sel,()=>{_setSttLang(_sel.value)});'
@@ -295,7 +299,7 @@ def apply_voice_v5_patch(content: str) -> str:
         '_syncBtn&&S("click",_syncBtn,()=>{_syncSttTtsLang()});'
         'f(()=>{const lv=_sttNorm(e(_sttLocal)),tl=_sttNorm(e(_ttsLocal)),mv=_effSttModel(),se=Boolean(e(_sttEnforce)),te0=Boolean(e(_ttsEnforce)),cr=e(_capRole),ct0=e(_capText);'
         'if(_sel&&_sel.value!==lv)_sel.value=lv;'
-        'if(_mSel&&mv&&_mSel.value!==mv)_mSel.value=mv;'
+        'if(_mSel&&_mSel.value!==mv)_mSel.value=mv;'
         'if(_sttCb){_sttCb.checked=se;_sttCb.disabled=!lv;_sttCbW&&(_sttCbW.classList.toggle("opacity-40",!lv),_sttCbW.classList.toggle("cursor-not-allowed",!lv))}'
         'if(_tSel&&_tSel.value!==tl)_tSel.value=tl;'
     )
@@ -336,10 +340,7 @@ def apply_voice_v5_patch(content: str) -> str:
         '_setRtSttModel=async v0=>{const next=String(v0||"").trim();C()?.setSttModel?.(next);await _persistRt({stt:{whisperModel:next}})},'
         '_setRtStt=async v0=>{const next=_rtN(v0),enf=Boolean(_rtSt()?.audio?.stt?.enforceLanguage);C()?.setSttLanguage?.(next||"auto",next?enf:!1);'
         'if(typeof window<"u")window.__owuiSyncCoachLangFromStt?.(next);'
-        'const cp=window.__owuiAudioCapsCache,dEn=cp?.default_stt_model_english||"small",dMu=cp?.default_stt_model_multilingual||"large-v3-turbo",curM=String(_rtSt()?.audio?.stt?.whisperModel||"").trim();'
-        'let nxtM=curM;if(next==="en"&&(!curM||curM===dMu))nxtM=dEn;else if(next!=="en"&&(!curM||curM===dEn||curM.endsWith(".en")))nxtM=dMu;'
-        'const sttUpd={language:next};if(nxtM!==curM){C()?.setSttModel?.(nxtM);sttUpd.whisperModel=nxtM}'
-        'await _persistRt({stt:sttUpd})},'
+        'await _persistRt({stt:{language:next}})},'
         '_setRtSttEnf=async chk=>{const sl=_rtN(_rtSt()?.audio?.stt?.language),ev=Boolean(chk);C()?.setSttLanguage?.(sl||"auto",sl?ev:!1);await _persistRt({stt:{enforceLanguage:ev}})},'
         '_setRtTts=async v0=>{const next=_rtN(v0),enf=Boolean(_rtSt()?.audio?.tts?.enforceLanguage);C()?.setTtsLanguage?.(next||"auto",next?enf:!1);await _persistRt({tts:{language:next}})},'
         '_setRtTtsEnf=async chk=>{const tl=_rtN(_rtSt()?.audio?.tts?.language),ev=Boolean(chk);C()?.setTtsLanguage?.(tl||"auto",tl?ev:!1);await _persistRt({tts:{enforceLanguage:ev}})},'
@@ -360,7 +361,7 @@ def apply_voice_v5_patch(content: str) -> str:
         'const _applyRtCaps=cp=>{const au0=_rtSt()?.audio||{},lv0=_rtN(au0.stt?.language),tl0=_rtN(au0.tts?.language),mv0=_effRtSttModel(cp);'
         'window.__owuiFillLangSelect(_sel,cp?.stt_languages,lv0,_rtL);'
         'window.__owuiFillLangSelect(_tSel,cp?.tts_languages,tl0,_rtL);'
-        'window.__owuiFillModelSelect(_mSel,cp?.stt_models,mv0)};'
+        'window.__owuiFillModelSelect(_mSel,cp,mv0)};'
         '_applyRtCaps(window.__owuiAudioCapsCache);'
         'window.__owuiGetAudioCaps().then(cp=>{cp&&_applyRtCaps(cp)});'
         'S("change",_sel,()=>{_setRtStt(_sel.value)});'
@@ -371,7 +372,7 @@ def apply_voice_v5_patch(content: str) -> str:
         '_syncBtn&&S("click",_syncBtn,()=>{_syncRtLangs()});'
         'J(()=>(h(_rtSt()),h(C())),()=>{const br=C(),au=_rtSt()?.audio||{},lv=_rtN(au.stt?.language),tl=_rtN(au.tts?.language),mv=_effRtSttModel(),se=Boolean(au.stt?.enforceLanguage),te0=Boolean(au.tts?.enforceLanguage),cr=br?.captionRole||"",ct0=String(br?.captionText||"").trim();'
         'if(_sel&&_sel.value!==lv)_sel.value=lv;'
-        'if(_mSel&&mv&&_mSel.value!==mv)_mSel.value=mv;'
+        'if(_mSel&&_mSel.value!==mv)_mSel.value=mv;'
     )
     content = _replace_once(content, old_t3_rt, new_t3_rt, "t3 Realtime dynamic caps + sttModel")
 
