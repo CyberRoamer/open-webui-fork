@@ -84,9 +84,9 @@ class TestOpenWebUIV0135PatchPipeline(unittest.TestCase):
         # Re-running Step 7 alone is strictly idempotent
         self.assertEqual(v5_mod.apply_voice_v5_patch(after_v5), after_v5)
 
-        # Re-running all 7 patchers cleanly from `after_v5` stays identical
+        # Re-running Steps 1..7 cleanly from `after_v5` stays identical
         twice = after_v5
-        for fname, fn_name, _ in rebuild_and_verify.B1_PIPELINE:
+        for fname, fn_name, _ in rebuild_and_verify.B1_PIPELINE[:7]:
             mod = _load(fname)
             twice = getattr(mod, fn_name)(twice)
         self.assertEqual(twice, after_v5)

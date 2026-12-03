@@ -43,7 +43,7 @@ TARGETS: tuple[PatchTarget, ...] = (
         filename="B1EqPYAs.js",
         orig_filename="B1EqPYAs.js.orig",
         expected_orig_sha256="29d6b2a2e76eff38c3bd7602c006459ed8d19c405eeaa06b28da52b81347e31c",
-        expected_patched_sha256="9a911a4e69218ee83d7fd9b32de5b895f25286cf0a9f64ab0ebba27d39e438a4",
+        expected_patched_sha256="8b6e70a585164b3e247a5aeaee8da4c11a75612147cc65a69151c6405948083f",
     ),
     PatchTarget(
         name="CaoI0pp2.js",
@@ -97,7 +97,7 @@ TARGETS: tuple[PatchTarget, ...] = (
         filename="audio_init.py",
         orig_filename="audio_init.py.orig",
         expected_orig_sha256="f22233f795444da1773f07043e478b77f915bde5633580a9f231b4eed864dd40",
-        expected_patched_sha256="24954c490a7489d43243c6ce15be5e1bd5e58704f74c015322b3d724960f8851",
+        expected_patched_sha256="9086332426e7c2dc1f8745938937ad0d05cfbfe6e49154cb68b7fd12a1e9951f",
     ),
     PatchTarget(
         name="audio_realtime.py",
@@ -106,7 +106,7 @@ TARGETS: tuple[PatchTarget, ...] = (
         filename="audio_realtime.py",
         orig_filename="audio_realtime.py.orig",
         expected_orig_sha256="0226a1501401e08804c3501474de847e454d12f98ae938eb83cfc678e1b4a830",
-        expected_patched_sha256="6b09cf1904d7faba42a5ee9f31deb6c380c8b89d5cb55b8988de5e73b5e0ffbf",
+        expected_patched_sha256="36e806ac434bf7e0025179f7da227db3150863821388152aad42031c983d5cc0",
     ),
 )
 

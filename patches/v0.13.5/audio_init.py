@@ -19,6 +19,7 @@ import aiofiles
 import aiohttp
 from fastapi import (
     APIRouter,
+    Body,
     Depends,
     File,
     Form,
@@ -1742,7 +1743,28 @@ async def get_available_models(request: Request) -> list[dict]:
             available_models = [{'id': 'tts-1'}, {'id': 'tts-1-hd'}]
 
     elif engine == 'openai-realtime':
-        available_models = [{'id': 'gpt-realtime-2.1-mini'}, {'id': 'gpt-realtime-2.1'}]
+        try:
+            rt_catalog = await realtime.fetch_gateway_realtime_catalog()
+            if rt_catalog.get('source') == 'gateway':
+                available_models = [
+                    {
+                        'id': m['voice_model_id'],
+                        'name': m['display_name'],
+                        'execution_type': m.get('execution_type'),
+                        'available': m.get('available'),
+                        'ready': m.get('ready'),
+                    }
+                    for m in rt_catalog.get('models', [])
+                    if m.get('available') and m.get('realtime_compatible')
+                ]
+            elif rt_catalog.get('source') == 'direct_provider':
+                cfg_rt = rt_catalog.get('configured_model')
+                available_models = [{'id': cfg_rt}] if cfg_rt else [{'id': 'gpt-realtime-2.1-mini'}]
+            else:
+                available_models = []
+        except Exception as e:
+            log.warning('Failed to resolve realtime models from Gateway: %s', e)
+            available_models = []
 
     elif engine == 'elevenlabs':
         try:
@@ -1924,3 +1946,108 @@ async def get_audio_capabilities(request: Request, user=Depends(get_verified_use
         'stt_languages': [{'code': '', 'label': 'Auto'}, {'code': 'en', 'label': 'English'}],
         'tts_languages': [{'code': '', 'label': 'Auto'}, {'code': 'en', 'label': 'English'}],
     }
+
+
+class RealtimePrepareForm(BaseModel):
+    model: Optional[str] = Field(default=None, max_length=200)
+    wait: bool = False
+
+
+@router.get('/realtime/models')
+async def get_realtime_models(request: Request, user=Depends(get_verified_user)):
+    """Return Gateway-authoritative compatible realtime presets and live status."""
+    req_id = request.headers.get('x-request-id') or request.headers.get('x-correlation-id')
+    catalog = await realtime.fetch_gateway_realtime_catalog(request_id=req_id)
+    return {
+        'models': catalog['models'],
+        'default_model': catalog['default_model'],
+        'configured_model': catalog['configured_model'],
+        'source': catalog['source'],
+        'gateway_error': catalog['gateway_error'],
+    }
+
+
+@router.get('/realtime/readiness')
+async def get_realtime_readiness(
+    request: Request,
+    model: Optional[str] = None,
+    user=Depends(get_verified_user),
+):
+    """Resolve and inspect authoritative Gateway runtime readiness for a realtime preset."""
+    req_id = request.headers.get('x-request-id') or request.headers.get('x-correlation-id')
+    return await realtime.resolve_realtime_model_readiness(model, request_id=req_id)
+
+
+@router.post('/realtime/prepare')
+async def prepare_realtime_model(
+    request: Request,
+    form_data: Optional[RealtimePrepareForm] = Body(default=None),
+    user=Depends(get_verified_user),
+):
+    """Verify compatibility and trigger deduplicated Gateway runtime loading for a realtime preset."""
+    req_id = request.headers.get('x-request-id') or request.headers.get('x-correlation-id')
+    selector = form_data.model if form_data else None
+    wait = bool(form_data.wait) if form_data else False
+    try:
+        if wait:
+            ready_info = await realtime.ensure_realtime_model_ready(selector=selector, request_id=req_id)
+            return {'status': 'model_ready', 'ready': True, 'model': ready_info}
+
+        status_info = await realtime.resolve_realtime_model_readiness(selector, request_id=req_id)
+        if status_info.get('source') == 'direct_provider':
+            return {'status': 'model_ready', 'ready': True, 'model': status_info}
+
+        if (
+            not status_info.get('found')
+            or not status_info.get('realtime_compatible')
+            or not status_info.get('available')
+        ):
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    'code': 'model_unavailable',
+                    'message': status_info.get('availability_reason') or 'Selected realtime model is unavailable.',
+                    'availability_status': status_info.get('availability_status'),
+                    'model': status_info,
+                },
+            )
+
+        if status_info.get('ready'):
+            return {'status': 'model_ready', 'ready': True, 'model': status_info}
+
+        gw = await realtime._resolve_gateway_http_config()
+        await realtime.request_gateway_model_load(
+            base_url=gw['base_url'],
+            api_key=gw['api_key'],
+            voice_model_id=status_info['voice_model_id'],
+            provider=gw['provider'],
+            request_id=req_id,
+        )
+        refreshed = await realtime.resolve_realtime_model_readiness(
+            status_info['voice_model_id'],
+            request_id=req_id,
+        )
+        if refreshed.get('ready'):
+            return {'status': 'model_ready', 'ready': True, 'model': refreshed}
+        rt = refreshed.get('runtime') or {}
+        if str(rt.get('lifecycle_state') or '').lower() == 'failed':
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    'code': 'load_failed',
+                    'message': rt.get('health_reason')
+                    or rt.get('last_error_code')
+                    or 'Realtime model failed to load on Gateway.',
+                    'model': refreshed,
+                },
+            )
+        return {'status': 'loading_model', 'ready': False, 'model': refreshed}
+    except realtime.RealtimePreparationError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={
+                'code': exc.code,
+                'message': exc.message,
+                'model': exc.model,
+            },
+        ) from None

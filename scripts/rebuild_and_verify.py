@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic canonical Open WebUI v0.13.5 patch rebuild and verification driver.
 
-Builds B1EqPYAs.js (7 sequential patchers) and CaoI0pp2.js (TTS sanitizer) cleanly from
+Builds B1EqPYAs.js (8 sequential patchers) and CaoI0pp2.js (TTS sanitizer) cleanly from
 `.orig` sources inside an isolated staging directory (or updates shipped outputs when
 passed `--write`), verifies full double-pass idempotency, validates ES module syntax
 with `node --check`, and verifies SHA-256 parity against `patches/v0.13.5/` and its
@@ -32,6 +32,7 @@ B1_PIPELINE: tuple[tuple[str, str, str], ...] = (
     ("build_openwebui_v0135_speech_coach_v2_patch.py", "apply_speech_coach_v2_patch", "B1EqPYAs.js"),
     ("build_openwebui_v0135_voice_v4_patch.py", "apply_voice_v4_patch", "B1EqPYAs.js"),
     ("build_openwebui_v0135_voice_v5_patch.py", "apply_voice_v5_patch", "B1EqPYAs.js"),
+    ("build_openwebui_v0135_live_mode_v6_patch.py", "apply_live_mode_v6_patch", "B1EqPYAs.js"),
 )
 
 TTS_BUILDER = ("build_openwebui_v0135_tts_sanitizer_patch.py", "apply_tts_sanitizer_patch", "CaoI0pp2.js")
@@ -56,7 +57,7 @@ def _sha256_file(path: Path) -> str:
 
 
 def run_b1_pipeline(orig_text: str) -> tuple[str, list[tuple[str, int, str]]]:
-    """Run Steps 1..7 on clean `B1EqPYAs.js.orig` text and return `(output, per_step_stats)`."""
+    """Run Steps 1..8 on clean `B1EqPYAs.js.orig` text and return `(output, per_step_stats)`."""
     stats: list[tuple[str, int, str]] = []
     cur = orig_text
     for script_name, fn_name, _ in B1_PIPELINE:

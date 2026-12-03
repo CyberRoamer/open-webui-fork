@@ -5,16 +5,34 @@ import base64
 import contextlib
 import hashlib
 import logging
+import os
 import re
+import sys
+import time
+from typing import Optional
 import uuid
-from urllib.parse import urlencode, urlsplit, urlunsplit
+import weakref
+from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
 import aiohttp
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.security import HTTPAuthorizationCredentials
 from open_webui.utils.machines import machine_id_of
 from open_webui.config import BYPASS_ADMIN_ACCESS_CONTROL, DEFAULT_REALTIME_CALL_PROMPT_TEMPLATE
-from open_webui.env import AIOHTTP_CLIENT_SESSION_SSL, BYPASS_MODEL_ACCESS_CONTROL, ENABLE_FORWARD_USER_INFO_HEADERS
+from open_webui.env import (
+    AIOHTTP_CLIENT_SESSION_SSL,
+    BYPASS_MODEL_ACCESS_CONTROL,
+    ENABLE_FORWARD_USER_INFO_HEADERS,
+)
+
+
+def _model_list_timeout_seconds() -> float:
+    env_mod = sys.modules.get('open_webui.env')
+    val = getattr(env_mod, 'AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST', 5) if env_mod else 5
+    try:
+        return max(1.0, float(val))
+    except (TypeError, ValueError):
+        return 5.0
 from open_webui.models.chats import Chats
 from open_webui.models.config import Config
 from open_webui.models.models import Models, ModelVoice
@@ -52,6 +70,51 @@ Treat gestures as your actions and converse naturally without narrating their im
 
 _STT_LANG_RE = re.compile(r'^[a-z]{2,8}(?:[-_][a-z0-9]{2,8})?$')
 _STT_MODEL_RE = re.compile(r'^[a-zA-Z0-9._-]{1,64}$')
+_VOICE_MODEL_RE = re.compile(r'^[a-zA-Z0-9._:@/-]{1,200}$')
+
+_DEFAULT_LOAD_TIMEOUT_S = 45.0
+_DEFAULT_LOAD_POLL_INTERVAL_S = 0.5
+_LOOP_STATE: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _get_loop_state() -> dict:
+    loop = asyncio.get_running_loop()
+    state = _LOOP_STATE.get(loop)
+    if state is None:
+        state = {
+            'prepare_lock': asyncio.Lock(),
+            'inflight_loads': {},
+            'active_calls': {},
+        }
+        _LOOP_STATE[loop] = state
+    return state
+
+
+def _load_timeout_seconds() -> float:
+    try:
+        val = float(os.environ.get('REALTIME_LOAD_TIMEOUT_SECONDS', _DEFAULT_LOAD_TIMEOUT_S))
+    except (TypeError, ValueError):
+        val = _DEFAULT_LOAD_TIMEOUT_S
+    return min(180.0, max(1.0, val))
+
+
+def _load_poll_interval_seconds() -> float:
+    try:
+        val = float(os.environ.get('REALTIME_LOAD_POLL_INTERVAL_SECONDS', _DEFAULT_LOAD_POLL_INTERVAL_S))
+    except (TypeError, ValueError):
+        val = _DEFAULT_LOAD_POLL_INTERVAL_S
+    return min(5.0, max(0.05, val))
+
+
+class RealtimePreparationError(Exception):
+    """Structured error raised during Gateway availability/readiness preparation."""
+
+    def __init__(self, code: str, message: str, status_code: int = 503, model: dict | None = None):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status_code = status_code
+        self.model = model
 
 ASK_USER_REALTIME_TOOL = {
     'type': 'function',
@@ -445,7 +508,676 @@ class CallProtocol:
         raise ValueError('Unsupported call command')
 
 
-async def _get_realtime_connection(config: dict) -> tuple[str, dict[str, str]]:
+def _is_custom_gateway_url(base_url: str) -> bool:
+    clean = (base_url or '').strip().rstrip('/')
+    return bool(clean and not clean.startswith('https://api.openai.com'))
+
+
+def _build_gateway_headers(
+    api_key: str,
+    provider: str = 'openai',
+    request_id: Optional[str] = None,
+) -> dict[str, str]:
+    headers: dict[str, str] = {}
+    if api_key:
+        headers['api-key' if provider == 'azure' else 'Authorization'] = (
+            api_key if provider == 'azure' else f'Bearer {api_key}'
+        )
+    if request_id:
+        headers['X-Request-ID'] = request_id
+    return headers
+
+
+def _http_to_ws_url(base_url: str, path_suffix: str, query_params: dict[str, str]) -> str:
+    url = urlsplit(base_url)
+    valid_url = (
+        url.scheme in {'http', 'https'}
+        and url.hostname
+        and not (url.username or url.password or url.query or url.fragment)
+    )
+    if valid_url:
+        try:
+            url.port
+        except ValueError:
+            valid_url = False
+    if not valid_url:
+        raise ValueError('Invalid Realtime provider URL')
+    return urlunsplit(
+        (
+            'wss' if url.scheme == 'https' else 'ws',
+            url.netloc,
+            url.path.rstrip('/') + path_suffix,
+            urlencode(query_params),
+            '',
+        )
+    )
+
+
+async def _resolve_gateway_http_config(config: Optional[dict] = None) -> dict[str, str]:
+    if config is None:
+        config = await Config.get_many(
+            'audio.realtime.provider',
+            'audio.realtime.auth_type',
+            'audio.realtime.openai.api_base_url',
+            'audio.realtime.openai.api_key',
+            'audio.realtime.model',
+            'audio.stt.openai.api_base_url',
+            'audio.stt.openai.api_key',
+            'audio.tts.openai.api_base_url',
+            'audio.tts.openai.api_key',
+        )
+    base_url = (
+        (config.get('audio.realtime.openai.api_base_url') or '')
+        or (config.get('audio.stt.openai.api_base_url') or '')
+        or (config.get('audio.tts.openai.api_base_url') or '')
+    ).strip().rstrip('/')
+    api_key = (
+        (config.get('audio.realtime.openai.api_key') or '')
+        or (config.get('audio.stt.openai.api_key') or '')
+        or (config.get('audio.tts.openai.api_key') or '')
+    ).strip()
+    return {
+        'base_url': base_url,
+        'api_key': api_key,
+        'provider': str(config.get('audio.realtime.provider') or 'openai').strip().lower(),
+        'configured_model': str(config.get('audio.realtime.model') or '').strip(),
+    }
+
+
+def _normalize_gateway_voice_model(raw: dict) -> dict:
+    if not isinstance(raw, dict):
+        return {}
+    vm_id = str(raw.get('voice_model_id') or raw.get('id') or '').strip()
+    if not vm_id:
+        return {}
+    exec_type = str(raw.get('execution_type') or '')
+    modes = [str(m) for m in (raw.get('supported_modes') or []) if str(m).strip()]
+    if 'realtime_compatible' in raw:
+        realtime_compat = bool(raw.get('realtime_compatible'))
+    else:
+        realtime_compat = ('realtime' in modes) and (exec_type not in {'standalone_stt', 'standalone_tts'})
+
+    rt_in = raw.get('runtime') if isinstance(raw.get('runtime'), dict) else {}
+    runtime = dict(rt_in)
+    for key in (
+        'lifecycle_state',
+        'health_status',
+        'health_reason',
+        'last_error_code',
+        'loaded_revision_id',
+        'active_revision_id',
+        'active_sessions',
+        'max_concurrent_sessions',
+        'available_slots',
+        'draining',
+        'ready',
+    ):
+        if key not in runtime and key in raw:
+            runtime[key] = raw[key]
+
+    lifecycle_state = str(runtime.get('lifecycle_state') or 'unloaded').lower()
+    health_status = str(runtime.get('health_status') or ('healthy' if raw.get('activation_allowed', True) else 'unhealthy')).lower()
+    draining = bool(runtime.get('draining', False))
+    max_sessions = int(runtime.get('max_concurrent_sessions') or 0)
+    avail_slots_raw = runtime.get('available_slots')
+    avail_slots = int(avail_slots_raw) if avail_slots_raw is not None else max_sessions
+
+    avail_status = str(raw.get('availability_status') or '').strip().lower()
+    if not avail_status:
+        if not realtime_compat:
+            avail_status = 'incompatible'
+        elif raw.get('is_approved') is False:
+            avail_status = 'pending_approval'
+        elif raw.get('is_enabled') is False:
+            avail_status = 'disabled'
+        elif raw.get('hardware_constrained') or raw.get('compatibility_tier') == 'hardware_constrained':
+            avail_status = 'hardware_constrained'
+        elif draining:
+            avail_status = 'draining'
+        elif raw.get('activation_allowed') is False or raw.get('compatibility_tier') == 'unavailable':
+            avail_status = 'unavailable'
+        else:
+            avail_status = 'available'
+
+    available = bool(raw['available']) if 'available' in raw else (avail_status == 'available')
+    avail_reason = raw.get('availability_reason')
+    if not avail_reason and not available:
+        reasons = raw.get('compatibility_reasons') or []
+        if reasons and isinstance(reasons, list):
+            avail_reason = '; '.join(str(r) for r in reasons if r)
+        elif not realtime_compat:
+            avail_reason = f"Preset '{vm_id}' ({exec_type or 'non-realtime'}) does not support realtime Live Mode."
+        else:
+            avail_reason = f"Preset '{vm_id}' is {avail_status.replace('_', ' ')}."
+
+    has_slot = max_sessions == 0 or avail_slots > 0
+    is_ready = bool(
+        available
+        and realtime_compat
+        and not draining
+        and runtime.get('ready') is True
+        and lifecycle_state in {'ready', 'active'}
+        and health_status in {'healthy', 'ready'}
+        and has_slot
+    )
+    runtime['lifecycle_state'] = lifecycle_state
+    runtime['health_status'] = health_status
+    runtime['draining'] = draining
+    runtime['max_concurrent_sessions'] = max_sessions
+    runtime['available_slots'] = avail_slots
+    runtime['ready'] = is_ready
+
+    return {
+        'id': vm_id,
+        'voice_model_id': vm_id,
+        'display_name': str(raw.get('display_name') or raw.get('name') or vm_id),
+        'description': raw.get('description'),
+        'execution_type': exec_type,
+        'supported_modes': modes,
+        'aliases': [str(a) for a in (raw.get('aliases') or []) if str(a).strip()],
+        'is_default_standard': bool(raw.get('is_default_standard')),
+        'is_default_realtime': bool(raw.get('is_default_realtime')),
+        'is_approved': bool(raw.get('is_approved', True)),
+        'is_enabled': bool(raw.get('is_enabled', True)),
+        'compatibility_tier': str(raw.get('compatibility_tier') or ''),
+        'activation_allowed': bool(raw.get('activation_allowed', available)),
+        'compatibility_reasons': list(raw.get('compatibility_reasons') or []),
+        'hardware_constrained': bool(raw.get('hardware_constrained', avail_status == 'hardware_constrained')),
+        'realtime_compatible': realtime_compat,
+        'available': available,
+        'selectable': bool(available and realtime_compat),
+        'availability_status': avail_status,
+        'availability_reason': avail_reason,
+        'default_voice': str(raw.get('default_voice') or ''),
+        'ready': is_ready,
+        'runtime': runtime,
+    }
+
+
+def _match_catalog_model(raw_models: list[dict], selector: str) -> Optional[dict]:
+    clean = (selector or '').strip()
+    if not clean:
+        return None
+    for item in raw_models:
+        if item.get('voice_model_id') == clean or item.get('id') == clean:
+            return item
+    for item in raw_models:
+        if clean in (item.get('aliases') or []):
+            return item
+    return None
+
+
+async def fetch_gateway_realtime_catalog(
+    config: Optional[dict] = None,
+    request_id: Optional[str] = None,
+) -> dict:
+    """Fetch authoritative Gateway realtime presets and live runtime state."""
+    gw = await _resolve_gateway_http_config(config)
+    base_url = gw['base_url']
+    api_key = gw['api_key']
+    configured_model = gw['configured_model']
+
+    if not _is_custom_gateway_url(base_url):
+        return {
+            'models': [],
+            'raw_models': [],
+            'default_model': configured_model or None,
+            'configured_model': configured_model or None,
+            'source': 'direct_provider',
+            'gateway_error': None,
+        }
+
+    headers = _build_gateway_headers(api_key, gw['provider'], request_id=request_id)
+    timeout = aiohttp.ClientTimeout(total=_model_list_timeout_seconds())
+    session = await get_session()
+    raw_entries: Optional[list] = None
+    default_rt: Optional[str] = None
+    source = 'gateway'
+
+    try:
+        async with session.get(
+            f'{base_url}/audio/capabilities',
+            headers=headers,
+            ssl=AIOHTTP_CLIENT_SESSION_SSL,
+            timeout=timeout,
+        ) as resp:
+            if resp.status < 400:
+                data = await resp.json()
+                if isinstance(data, dict) and isinstance(data.get('voice_models'), list):
+                    raw_entries = data['voice_models']
+                    default_rt = data.get('default_realtime_model')
+            elif resp.status in {401, 403}:
+                return {
+                    'models': [],
+                    'raw_models': [],
+                    'default_model': None,
+                    'configured_model': configured_model or None,
+                    'source': 'gateway_unreachable',
+                    'gateway_error': 'Gateway rejected audio registry credentials.',
+                }
+
+        if raw_entries is None:
+            async with session.get(
+                f'{base_url}/audio/models?include_incompatible=true&include_disabled=true',
+                headers=headers,
+                ssl=AIOHTTP_CLIENT_SESSION_SSL,
+                timeout=timeout,
+            ) as resp:
+                if resp.status >= 400:
+                    return {
+                        'models': [],
+                        'raw_models': [],
+                        'default_model': None,
+                        'configured_model': configured_model or None,
+                        'source': 'gateway_unreachable',
+                        'gateway_error': f'Gateway audio registry returned HTTP {resp.status}.',
+                    }
+                data = await resp.json()
+                if isinstance(data, dict):
+                    raw_entries = list(data.get('models') or data.get('data') or [])
+                elif isinstance(data, list):
+                    raw_entries = data
+                else:
+                    raw_entries = []
+    except Exception as exc:
+        log.warning('Failed to fetch Gateway realtime catalog from %s: %s', base_url, type(exc).__name__)
+        return {
+            'models': [],
+            'raw_models': [],
+            'default_model': None,
+            'configured_model': configured_model or None,
+            'source': 'gateway_unreachable',
+            'gateway_error': 'Unable to reach Gateway audio registry.',
+        }
+
+    raw_models = [n for n in (_normalize_gateway_voice_model(item) for item in (raw_entries or [])) if n]
+    compatible_models = [m for m in raw_models if m['realtime_compatible']]
+
+    default_model: Optional[str] = None
+    if default_rt:
+        matched_def = _match_catalog_model(compatible_models, str(default_rt))
+        if matched_def and matched_def['available']:
+            default_model = matched_def['voice_model_id']
+    if not default_model and configured_model:
+        matched_cfg = _match_catalog_model(compatible_models, configured_model)
+        if matched_cfg and matched_cfg['available']:
+            default_model = matched_cfg['voice_model_id']
+    if not default_model:
+        for item in compatible_models:
+            if item.get('is_default_realtime') and item.get('available'):
+                default_model = item['voice_model_id']
+                break
+    if not default_model:
+        for item in compatible_models:
+            if item.get('available'):
+                default_model = item['voice_model_id']
+                break
+
+    return {
+        'models': compatible_models,
+        'raw_models': raw_models,
+        'default_model': default_model,
+        'configured_model': configured_model or None,
+        'source': source,
+        'gateway_error': None,
+    }
+
+
+def _extract_error_info(payload) -> tuple[str, str]:
+    if isinstance(payload, dict):
+        err = payload.get('error')
+        if isinstance(err, dict):
+            return str(err.get('code') or ''), str(err.get('message') or '')
+        if isinstance(payload.get('detail'), str):
+            return str(payload.get('code') or ''), payload['detail']
+        if isinstance(payload.get('message'), str):
+            return str(payload.get('code') or ''), payload['message']
+    return '', ''
+
+
+async def resolve_realtime_model_readiness(
+    selector: Optional[str] = None,
+    config: Optional[dict] = None,
+    request_id: Optional[str] = None,
+) -> dict:
+    """Resolve selector/alias/default against Gateway registry with authoritative readiness."""
+    catalog = await fetch_gateway_realtime_catalog(config=config, request_id=request_id)
+    source = catalog['source']
+    clean_selector = str(selector).strip() if selector and str(selector).strip() else None
+
+    if source == 'direct_provider':
+        eff_id = clean_selector or catalog.get('configured_model')
+        if not eff_id:
+            return {
+                'resolved': False,
+                'found': False,
+                'source': source,
+                'realtime_compatible': False,
+                'available': False,
+                'selectable': False,
+                'ready': False,
+                'availability_status': 'unavailable',
+                'availability_reason': 'Configure the Realtime model.',
+                'error_code': 'model_unavailable',
+                'runtime': {'lifecycle_state': 'unloaded', 'ready': False},
+            }
+        return {
+            'id': eff_id,
+            'voice_model_id': eff_id,
+            'display_name': eff_id,
+            'resolved': True,
+            'found': True,
+            'source': source,
+            'realtime_compatible': True,
+            'available': True,
+            'selectable': True,
+            'availability_status': 'available',
+            'availability_reason': None,
+            'ready': True,
+            'error_code': None,
+            'runtime': {'lifecycle_state': 'ready', 'health_status': 'healthy', 'ready': True},
+        }
+
+    if source == 'gateway_unreachable':
+        return {
+            'id': clean_selector or catalog.get('configured_model') or '',
+            'voice_model_id': clean_selector or catalog.get('configured_model') or '',
+            'resolved': False,
+            'found': False,
+            'source': source,
+            'realtime_compatible': False,
+            'available': False,
+            'selectable': False,
+            'ready': False,
+            'availability_status': 'unavailable',
+            'availability_reason': catalog.get('gateway_error') or 'Unable to reach Gateway audio registry.',
+            'error_code': 'model_unavailable',
+            'runtime': {'lifecycle_state': 'unknown', 'health_status': 'unhealthy', 'ready': False},
+        }
+
+    raw_models = catalog['raw_models']
+    match = None
+    if clean_selector:
+        match = _match_catalog_model(raw_models, clean_selector)
+    else:
+        cfg_model = catalog.get('configured_model')
+        if cfg_model:
+            candidate = _match_catalog_model(raw_models, cfg_model)
+            if candidate and candidate.get('realtime_compatible'):
+                match = candidate
+        if match is None and catalog.get('default_model'):
+            match = _match_catalog_model(raw_models, catalog['default_model'])
+
+    if match is None:
+        target_label = clean_selector or catalog.get('configured_model') or 'realtime'
+        return {
+            'id': target_label,
+            'voice_model_id': target_label,
+            'resolved': False,
+            'found': False,
+            'source': source,
+            'realtime_compatible': False,
+            'available': False,
+            'selectable': False,
+            'ready': False,
+            'availability_status': 'unavailable',
+            'availability_reason': f"Realtime model '{target_label}' is not available in the Gateway audio registry.",
+            'error_code': 'model_unavailable',
+            'runtime': {'lifecycle_state': 'unloaded', 'health_status': 'unknown', 'ready': False},
+        }
+
+    result = dict(match)
+    result['runtime'] = dict(match['runtime'])
+    result['resolved'] = True
+    result['found'] = True
+    result['source'] = source
+
+    runtime = result['runtime']
+    max_sess = int(runtime.get('max_concurrent_sessions') or 0)
+    avail_slots = int(runtime.get('available_slots') or 0)
+    if result['available'] and max_sess > 0 and avail_slots <= 0:
+        result['available'] = False
+        result['selectable'] = False
+        result['ready'] = False
+        runtime['ready'] = False
+        result['availability_status'] = 'unavailable'
+        result['availability_reason'] = (
+            f"Realtime model '{result['voice_model_id']}' currently has no free session slots."
+        )
+
+    result['error_code'] = None if result['available'] and result['realtime_compatible'] else 'model_unavailable'
+    return result
+
+
+async def _trigger_gateway_load_once(
+    base_url: str,
+    api_key: str,
+    voice_model_id: str,
+    provider: str = 'openai',
+    request_id: Optional[str] = None,
+) -> dict:
+    headers = _build_gateway_headers(api_key, provider, request_id=request_id)
+    timeout = aiohttp.ClientTimeout(total=15)
+    session = await get_session()
+
+    load_url = f'{base_url}/audio/models/{quote(voice_model_id, safe="")}/load?mode=realtime'
+    fallback_to_ws = False
+    async with session.post(
+        load_url,
+        headers=headers,
+        ssl=AIOHTTP_CLIENT_SESSION_SSL,
+        timeout=timeout,
+    ) as resp:
+        payload = None
+        with contextlib.suppress(Exception):
+            payload = await resp.json()
+        if resp.status in {200, 202}:
+            return payload if isinstance(payload, dict) else {'ready': False, 'lifecycle_state': 'loading'}
+
+        err_code, err_msg = _extract_error_info(payload)
+        if resp.status == 404 and err_code != 'model_not_found':
+            # Proxy (e.g. LiteLLM) may not map /v1/audio/models/{id}/load directly; fall back to WS intent=prepare.
+            fallback_to_ws = True
+        elif resp.status in {401, 403}:
+            raise RealtimePreparationError(
+                'session_failed',
+                err_msg or 'Gateway rejected realtime load authorization.',
+                status_code=resp.status,
+            )
+        elif err_code in {
+            'capability_unsupported',
+            'model_not_found',
+            'model_disabled',
+            'model_pending_approval',
+            'hardware_constrained',
+            'voice_model_draining',
+            'unavailable',
+        }:
+            raise RealtimePreparationError(
+                'model_unavailable',
+                err_msg or f"Realtime model '{voice_model_id}' is unavailable.",
+                status_code=resp.status,
+            )
+        else:
+            raise RealtimePreparationError(
+                'load_failed',
+                err_msg or f"Gateway failed to start loading '{voice_model_id}' (HTTP {resp.status}).",
+                status_code=resp.status,
+            )
+
+    if not fallback_to_ws:
+        return {'ready': False, 'lifecycle_state': 'loading'}
+
+    ws_url = _http_to_ws_url(base_url, '/realtime', {'model': voice_model_id, 'intent': 'prepare'})
+    try:
+        ws_conn = await session.ws_connect(
+            ws_url,
+            headers=headers,
+            ssl=AIOHTTP_CLIENT_SESSION_SSL,
+            timeout=timeout,
+        )
+    except aiohttp.WSServerHandshakeError as exc:
+        if exc.status in {401, 403}:
+            raise RealtimePreparationError(
+                'session_failed',
+                'Gateway rejected realtime prepare authentication.',
+                status_code=exc.status,
+            ) from None
+        raise RealtimePreparationError(
+            'load_failed',
+            f"Gateway realtime prepare handshake failed (HTTP {exc.status}).",
+            status_code=exc.status,
+        ) from None
+
+    try:
+        async with ws_conn:
+            async with asyncio.timeout(10):
+                frame = await ws_conn.receive_json()
+            if isinstance(frame, dict) and frame.get('type') == 'voice.lifecycle':
+                return frame
+            err_code, err_msg = _extract_error_info(frame)
+            raise RealtimePreparationError(
+                'load_failed',
+                err_msg or f"Gateway prepare failed for '{voice_model_id}'.",
+                status_code=503,
+            )
+    except RealtimePreparationError:
+        raise
+    except Exception as exc:
+        raise RealtimePreparationError(
+            'load_failed',
+            f"Gateway realtime prepare interrupted for '{voice_model_id}'.",
+            status_code=503,
+        ) from exc
+
+
+async def request_gateway_model_load(
+    base_url: str,
+    api_key: str,
+    voice_model_id: str,
+    provider: str = 'openai',
+    request_id: Optional[str] = None,
+) -> dict:
+    """Singleflight deduplicated Gateway load trigger per (base_url, voice_model_id)."""
+    state = _get_loop_state()
+    key = (base_url.rstrip('/'), voice_model_id)
+    async with state['prepare_lock']:
+        task = state['inflight_loads'].get(key)
+        if task is None or task.done():
+            task = asyncio.create_task(
+                _trigger_gateway_load_once(
+                    base_url=base_url,
+                    api_key=api_key,
+                    voice_model_id=voice_model_id,
+                    provider=provider,
+                    request_id=request_id,
+                )
+            )
+            state['inflight_loads'][key] = task
+
+            def _cleanup(_t, k=key, st=state):
+                if st['inflight_loads'].get(k) is _t:
+                    st['inflight_loads'].pop(k, None)
+
+            task.add_done_callback(_cleanup)
+    return await asyncio.shield(task)
+
+
+async def ensure_realtime_model_ready(
+    selector: Optional[str] = None,
+    config: Optional[dict] = None,
+    request_id: Optional[str] = None,
+    on_state=None,
+    timeout_s: Optional[float] = None,
+    poll_interval_s: Optional[float] = None,
+) -> dict:
+    """Resolve, load if necessary, and wait for confirmed Gateway runtime readiness."""
+
+    async def _emit(state_name: str, payload: Optional[dict] = None, detail: Optional[str] = None) -> None:
+        if on_state is not None:
+            res = on_state(state_name, payload or {}, detail)
+            if asyncio.iscoroutine(res):
+                await res
+
+    gw = await _resolve_gateway_http_config(config)
+    await _emit('checking_availability', {'voice_model_id': selector or gw['configured_model']})
+
+    status_info = await resolve_realtime_model_readiness(selector, config=config, request_id=request_id)
+    if status_info.get('source') == 'direct_provider':
+        await _emit('model_ready', status_info)
+        return status_info
+
+    if (
+        not status_info.get('found')
+        or not status_info.get('realtime_compatible')
+        or not status_info.get('available')
+    ):
+        msg = status_info.get('availability_reason') or 'Selected realtime voice model is unavailable.'
+        err = RealtimePreparationError('model_unavailable', msg, status_code=503, model=status_info)
+        await _emit('model_unavailable', status_info, msg)
+        raise err
+
+    if status_info.get('ready'):
+        await _emit('model_ready', status_info)
+        return status_info
+
+    voice_model_id = status_info['voice_model_id']
+    await _emit('loading_model', status_info)
+
+    load_res = await request_gateway_model_load(
+        base_url=gw['base_url'],
+        api_key=gw['api_key'],
+        voice_model_id=voice_model_id,
+        provider=gw['provider'],
+        request_id=request_id,
+    )
+
+    if isinstance(load_res, dict) and load_res.get('ready') is True:
+        refreshed = await resolve_realtime_model_readiness(voice_model_id, config=config, request_id=request_id)
+        if refreshed.get('ready'):
+            await _emit('model_ready', refreshed)
+            return refreshed
+        status_info = refreshed
+
+    eff_timeout = _load_timeout_seconds() if timeout_s is None else float(timeout_s)
+    eff_poll = _load_poll_interval_seconds() if poll_interval_s is None else float(poll_interval_s)
+    deadline = time.monotonic() + eff_timeout
+    latest = status_info
+
+    while time.monotonic() < deadline:
+        await asyncio.sleep(min(eff_poll, max(0.01, deadline - time.monotonic())))
+        latest = await resolve_realtime_model_readiness(voice_model_id, config=config, request_id=request_id)
+        if latest.get('ready'):
+            await _emit('model_ready', latest)
+            return latest
+        rt = latest.get('runtime') or {}
+        lc_state = str(rt.get('lifecycle_state') or '').lower()
+        h_status = str(rt.get('health_status') or '').lower()
+        if lc_state == 'failed' or h_status == 'failed':
+            msg = str(rt.get('health_reason') or rt.get('last_error_code') or f"Model '{voice_model_id}' failed to load.")
+            err = RealtimePreparationError('load_failed', msg, status_code=503, model=latest)
+            await _emit('load_failed', latest, msg)
+            raise err
+        if not latest.get('available') or not latest.get('realtime_compatible'):
+            msg = str(latest.get('availability_reason') or f"Model '{voice_model_id}' became unavailable.")
+            err = RealtimePreparationError('model_unavailable', msg, status_code=503, model=latest)
+            await _emit('model_unavailable', latest, msg)
+            raise err
+        await _emit('loading_model', latest)
+
+    rt = latest.get('runtime') or {}
+    lc_state = str(rt.get('lifecycle_state') or 'unknown')
+    msg = f"Timed out waiting for realtime model '{voice_model_id}' to become ready (state={lc_state})."
+    err = RealtimePreparationError('load_failed', msg, status_code=504, model=latest)
+    await _emit('load_failed', latest, msg)
+    raise err
+
+
+async def _get_realtime_connection(
+    config: dict,
+    model_override: Optional[str] = None,
+    extra_params: Optional[dict[str, str]] = None,
+) -> tuple[str, dict[str, str]]:
     provider = config.get('audio.realtime.provider', 'openai')
     auth_type = config.get('audio.realtime.auth_type', 'api_key')
     if provider not in {'openai', 'azure'} or auth_type not in {'api_key', 'microsoft_entra_id'}:
@@ -453,29 +1185,16 @@ async def _get_realtime_connection(config: dict) -> tuple[str, dict[str, str]]:
     if provider != 'azure' and auth_type == 'microsoft_entra_id':
         raise ValueError('Microsoft Entra ID requires the Azure OpenAI Realtime provider')
 
-    try:
-        url = urlsplit(config.get('audio.realtime.openai.api_base_url') or '')
-        valid_url = (
-            url.scheme in {'http', 'https'}
-            and url.hostname
-            and not (url.username or url.password or url.query or url.fragment)
-        )
-        url.port  # Validate a supplied port before opening the connection.
-    except ValueError:
-        valid_url = False
-    if not valid_url:
-        raise ValueError('Invalid Realtime provider URL')
-    model = config.get('audio.realtime.model')
+    model = (model_override or config.get('audio.realtime.model') or '').strip()
     if not model:
         raise ValueError('Configure the Realtime model')
-    ws_url = urlunsplit(
-        (
-            'wss' if url.scheme == 'https' else 'ws',
-            url.netloc,
-            url.path.rstrip('/') + '/realtime',
-            urlencode({'model': model}),
-            '',
-        )
+    q_params = {'model': model}
+    if extra_params:
+        q_params.update(extra_params)
+    ws_url = _http_to_ws_url(
+        config.get('audio.realtime.openai.api_base_url') or '',
+        '/realtime',
+        q_params,
     )
 
     if auth_type == 'microsoft_entra_id':
@@ -500,6 +1219,9 @@ async def realtime_call(ws: WebSocket):
     upstream = None
     tasks = []
     user = None
+    conn_token = uuid.uuid4().hex
+    active_user_id = None
+    error_code = 'session_failed'
     try:
         async with asyncio.timeout(10):
             raw = await ws.receive_text()
@@ -513,6 +1235,28 @@ async def realtime_call(ws: WebSocket):
         user = await get_verified_user_by_token(token, redis)
         if not user:
             raise ValueError('Authentication expired or invalid')
+
+        call_id = str(auth.get('call_id') or '').strip()[:128]
+        loop_state = _get_loop_state()
+        active_calls = loop_state['active_calls']
+        existing_call = active_calls.get(user.id)
+        if existing_call and not existing_call['task'].done():
+            await asyncio.sleep(0.1)
+            existing_call = active_calls.get(user.id)
+        if existing_call and not existing_call['task'].done():
+            raise RealtimePreparationError(
+                'session_failed',
+                'A Live Mode session is already active or initializing.',
+                status_code=409,
+            )
+        active_user_id = user.id
+        active_calls[active_user_id] = {
+            'conn_token': conn_token,
+            'call_id': call_id,
+            'phase': 'preparing',
+            'task': asyncio.current_task(),
+        }
+
         config = await Config.get_many(
             'audio.realtime.enabled',
             'audio.realtime.provider',
@@ -616,22 +1360,78 @@ async def realtime_call(ws: WebSocket):
             enable_ask_user=ask_user_enabled,
             transcription_model=stt_model or config.get('audio.realtime.transcription_model'),
         )
+        raw_voice_model = auth.get('voice_model_id')
+        requested_voice_model = None
+        if raw_voice_model is not None:
+            if not isinstance(raw_voice_model, str) or any(ch in raw_voice_model for ch in ('\r', '\n', '\x00')):
+                raise ValueError('Invalid realtime voice model')
+            clean_vm = raw_voice_model.strip()
+            if clean_vm:
+                if not _VOICE_MODEL_RE.fullmatch(clean_vm):
+                    raise ValueError('Invalid realtime voice model')
+                requested_voice_model = clean_vm
+
         model_meta_dict = model_info.meta.model_dump() if model_info and getattr(model_info, 'meta', None) else {}
         override = ModelVoice.model_validate(model_meta_dict.get('voice') or {})
-        voice_model = config.get('audio.realtime.model')
-        voice = override.voice or config.get('audio.realtime.voice')
-        if not voice_model or not voice or not config.get('audio.realtime.transcription_model'):
+        req_id = (
+            ws.headers.get('x-request-id')
+            or ws.headers.get('x-correlation-id')
+            or f'owui-rt-{uuid.uuid4().hex[:16]}'
+        )
+        requested_selector = requested_voice_model or config.get('audio.realtime.model')
+        transcription_model = config.get('audio.realtime.transcription_model')
+        preliminary_voice = override.voice or config.get('audio.realtime.voice')
+        if not requested_selector or not transcription_model:
             raise ValueError('Configure the Realtime model, voice, and transcription model')
+
+        async def _emit_lifecycle(state_name: str, payload: dict, detail: Optional[str]) -> None:
+            await ws.send_json(
+                {
+                    'type': 'bridge.lifecycle',
+                    'state': state_name,
+                    'model': payload.get('voice_model_id') or requested_selector or '',
+                    'ready': bool(payload.get('ready')),
+                    'availability_status': payload.get('availability_status'),
+                    'message': detail or payload.get('availability_reason') or '',
+                }
+            )
+
+        prepared_model = await ensure_realtime_model_ready(
+            selector=requested_selector,
+            config=config,
+            request_id=req_id,
+            on_state=_emit_lifecycle,
+        )
+        voice_model = prepared_model.get('voice_model_id') or requested_selector
+        voice = preliminary_voice or prepared_model.get('default_voice')
+        if not voice_model or not voice:
+            raise ValueError('Configure the Realtime model, voice, and transcription model')
+
+        if active_user_id in active_calls and active_calls[active_user_id]['conn_token'] == conn_token:
+            active_calls[active_user_id]['phase'] = 'connecting'
+        await ws.send_json(
+            {
+                'type': 'bridge.lifecycle',
+                'state': 'starting_session',
+                'model': voice_model,
+                'ready': True,
+            }
+        )
+
         async with asyncio.timeout(30):
             async with asyncio.timeout(15):
-                ws_url, headers = await _get_realtime_connection(config)
+                is_gateway = prepared_model.get('source') != 'direct_provider'
+                ws_url, headers = await _get_realtime_connection(
+                    config,
+                    model_override=voice_model,
+                    extra_params={'intent': 'require_ready'} if is_gateway else None,
+                )
                 if ENABLE_FORWARD_USER_INFO_HEADERS:
                     headers = include_user_info_headers(headers, user)
-                headers['X-Request-ID'] = (
-                    ws.headers.get('x-request-id')
-                    or ws.headers.get('x-correlation-id')
-                    or f'owui-rt-{uuid.uuid4().hex[:16]}'
-                )
+                headers['X-Request-ID'] = req_id
+                headers['X-Voice-Model-Id'] = voice_model
+                if is_gateway:
+                    headers['X-Voice-Require-Ready'] = 'true'
                 stt_profile = ws.headers.get('x-stt-profile')
                 if stt_profile:
                     headers['X-STT-Profile'] = stt_profile
@@ -732,6 +1532,8 @@ async def realtime_call(ws: WebSocket):
             event = await upstream.receive_json()
             if event.get('type') != 'session.updated':
                 raise ValueError('Provider rejected voice configuration. Check model, voice, and transcription model.')
+        if active_user_id in active_calls and active_calls[active_user_id]['conn_token'] == conn_token:
+            active_calls[active_user_id]['phase'] = 'connected'
         await ws.send_json(
             {
                 'type': 'bridge.ready',
@@ -821,6 +1623,11 @@ async def realtime_call(ws: WebSocket):
         pass
     except asyncio.CancelledError:
         raise
+    except RealtimePreparationError as exc:
+        error_code = exc.code
+        log.info('Bridge preparation closed: user_id=%s code=%s', user.id if user else None, exc.code)
+        with contextlib.suppress(Exception):
+            await ws.send_json({'type': 'bridge.error', 'code': exc.code, 'message': exc.message, 'fatal': True})
     except Exception as exc:
         # Only our own validation errors are safe to show. Never stringify provider exceptions.
         detail = (
@@ -833,11 +1640,15 @@ async def realtime_call(ws: WebSocket):
         )
         log.info('Bridge closed: user_id=%s error_type=%s', user.id if user else None, type(exc).__name__)
         with contextlib.suppress(Exception):
-            await ws.send_json({'type': 'bridge.error', 'message': detail})
+            await ws.send_json({'type': 'bridge.error', 'code': error_code, 'message': detail, 'fatal': True})
     finally:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        if active_user_id is not None:
+            loop_active = _get_loop_state()['active_calls']
+            if loop_active.get(active_user_id, {}).get('conn_token') == conn_token:
+                loop_active.pop(active_user_id, None)
         if upstream is not None:
             await upstream.close()
         with contextlib.suppress(Exception):
