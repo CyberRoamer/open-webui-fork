@@ -5,37 +5,47 @@ set -euo pipefail
 # 1. Ensures SHA-256-verified v0.13.5 patches are active.
 # 2. Optionally bootstraps Speech Coach tool + image connections once webui.db is ready.
 
+APP_DIR="${OPENWEBUI_APP_DIR:-/app}"
+PATCH_DIR="${OPENWEBUI_PATCH_DIR:-/opt/realtime-patch}"
+
 apply_verified_patch() {
   local label="$1"
   local target_file="$2"
   local backup_file="$3"
   local patched_source="$4"
   local expected_orig_sha256="$5"
+  local expected_patched_sha256="${6:-}"
 
   if [[ ! -f "$target_file" ]]; then
-    echo "[v0135-patch] Target $label not found at $target_file; skipping patch." >&2
-    return 0
-  fi
-
-  if [[ ! -f "$patched_source" ]]; then
-    echo "[v0135-patch] ERROR: Patched source missing at $patched_source." >&2
+    echo "[v0135-patch] ERROR: Target $label missing at $target_file; refusing partial boot." >&2
     return 1
   fi
 
-  local expected_patched_sha256
-  expected_patched_sha256="$(sha256sum "$patched_source" | awk '{print $1}')"
+  if [[ ! -f "$patched_source" ]]; then
+    echo "[v0135-patch] ERROR: Patched source for $label missing at $patched_source." >&2
+    return 1
+  fi
+
+  local source_sha
+  source_sha="$(sha256sum "$patched_source" | awk '{print $1}')"
+  if [[ -z "$expected_patched_sha256" ]]; then
+    expected_patched_sha256="$source_sha"
+  elif [[ "$source_sha" != "$expected_patched_sha256" ]]; then
+    echo "[v0135-patch] ERROR: Patched source sha256 mismatch for $label ($source_sha != $expected_patched_sha256)." >&2
+    return 1
+  fi
 
   local current_sha
   current_sha="$(sha256sum "$target_file" | awk '{print $1}')"
 
   if [[ "$current_sha" == "$expected_patched_sha256" ]]; then
-    echo "[v0135-patch] $label already matches patched sha256 ($expected_patched_sha256)."
+    echo "[v0135-patch] $label already matches expected patched sha256 ($expected_patched_sha256)."
     return 0
   fi
 
   if [[ "$current_sha" != "$expected_orig_sha256" ]]; then
-    echo "[v0135-patch] WARNING: Unexpected $label sha256=$current_sha (expected $expected_orig_sha256). Refusing to overwrite." >&2
-    return 0
+    echo "[v0135-patch] ERROR: Unexpected $label sha256=$current_sha at $target_file (expected orig=$expected_orig_sha256 or patched=$expected_patched_sha256). Refusing partial/unverified boot." >&2
+    return 1
   fi
 
   if [[ ! -f "$backup_file" ]]; then
@@ -157,64 +167,72 @@ print("[bootstrap] Image model connection synced:", img_url)
 
 apply_verified_patch \
   "B1EqPYAs.js" \
-  "/app/build/_app/immutable/chunks/B1EqPYAs.js" \
-  "/app/build/_app/immutable/chunks/B1EqPYAs.js.orig" \
-  "/opt/realtime-patch/B1EqPYAs.js" \
-  "29d6b2a2e76eff38c3bd7602c006459ed8d19c405eeaa06b28da52b81347e31c"
+  "${APP_DIR}/build/_app/immutable/chunks/B1EqPYAs.js" \
+  "${APP_DIR}/build/_app/immutable/chunks/B1EqPYAs.js.orig" \
+  "${PATCH_DIR}/B1EqPYAs.js" \
+  "29d6b2a2e76eff38c3bd7602c006459ed8d19c405eeaa06b28da52b81347e31c" \
+  "8b6e70a585164b3e247a5aeaee8da4c11a75612147cc65a69151c6405948083f"
 
 apply_verified_patch \
   "CaoI0pp2.js" \
-  "/app/build/_app/immutable/chunks/CaoI0pp2.js" \
-  "/app/build/_app/immutable/chunks/CaoI0pp2.js.orig" \
-  "/opt/realtime-patch/CaoI0pp2.js" \
-  "7611058e08d300631a1d481bea550389eba07a5ac873611e814139f86f5bdd94"
+  "${APP_DIR}/build/_app/immutable/chunks/CaoI0pp2.js" \
+  "${APP_DIR}/build/_app/immutable/chunks/CaoI0pp2.js.orig" \
+  "${PATCH_DIR}/CaoI0pp2.js" \
+  "7611058e08d300631a1d481bea550389eba07a5ac873611e814139f86f5bdd94" \
+  "4ba267e48e304c3d5f4c720f665f397952863ea6ea5d4d762b137af3840e939e"
 
 apply_verified_patch \
   "ask_user.py" \
-  "/app/backend/open_webui/utils/ask_user.py" \
-  "/app/backend/open_webui/utils/ask_user.py.orig" \
-  "/opt/realtime-patch/ask_user.py" \
-  "8538e5effbda42c310573e6a5be718b8ea655ddb90c5360b25bf1386a74e5c5d"
+  "${APP_DIR}/backend/open_webui/utils/ask_user.py" \
+  "${APP_DIR}/backend/open_webui/utils/ask_user.py.orig" \
+  "${PATCH_DIR}/ask_user.py" \
+  "8538e5effbda42c310573e6a5be718b8ea655ddb90c5360b25bf1386a74e5c5d" \
+  "984e19f255f7cadc6839147acee4502d58fd80f4c75ef7c90c61cb4fae89b16b"
 
 apply_verified_patch \
   "builtin.py" \
-  "/app/backend/open_webui/tools/builtin.py" \
-  "/app/backend/open_webui/tools/builtin.py.orig" \
-  "/opt/realtime-patch/builtin.py" \
-  "1bd4ce2bd8a8aaf180a5a0783a616519968de62eaea1c87b54536c51e560d59c"
+  "${APP_DIR}/backend/open_webui/tools/builtin.py" \
+  "${APP_DIR}/backend/open_webui/tools/builtin.py.orig" \
+  "${PATCH_DIR}/builtin.py" \
+  "1bd4ce2bd8a8aaf180a5a0783a616519968de62eaea1c87b54536c51e560d59c" \
+  "7e0134597c37b08deb79845d84435c94b6fef3c0c342b58237934ddef18045b0"
 
 apply_verified_patch \
   "middleware.py" \
-  "/app/backend/open_webui/utils/middleware.py" \
-  "/app/backend/open_webui/utils/middleware.py.orig" \
-  "/opt/realtime-patch/middleware.py" \
-  "919b4dc69c6356d65ed1198467710f00933de3b08825f5c5b96a5f3d5f066f7d"
+  "${APP_DIR}/backend/open_webui/utils/middleware.py" \
+  "${APP_DIR}/backend/open_webui/utils/middleware.py.orig" \
+  "${PATCH_DIR}/middleware.py" \
+  "919b4dc69c6356d65ed1198467710f00933de3b08825f5c5b96a5f3d5f066f7d" \
+  "27af135db687dd76dbd37bc4d959830088158f505165d8632c6718f221daa7e8"
 
 apply_verified_patch \
   "headers.py" \
-  "/app/backend/open_webui/utils/headers.py" \
-  "/app/backend/open_webui/utils/headers.py.orig" \
-  "/opt/realtime-patch/headers.py" \
-  "2601a71db5eadd258d5dc89b40023d4c470063357bdeafe939cbcda45a32a432"
+  "${APP_DIR}/backend/open_webui/utils/headers.py" \
+  "${APP_DIR}/backend/open_webui/utils/headers.py.orig" \
+  "${PATCH_DIR}/headers.py" \
+  "2601a71db5eadd258d5dc89b40023d4c470063357bdeafe939cbcda45a32a432" \
+  "0d473be8a33c130bf0c988da3619512fbe862a641686e92de5e1155669e71506"
 
 apply_verified_patch \
   "audio_init.py" \
-  "/app/backend/open_webui/routers/audio/__init__.py" \
-  "/app/backend/open_webui/routers/audio/__init__.py.orig" \
-  "/opt/realtime-patch/audio_init.py" \
-  "f22233f795444da1773f07043e478b77f915bde5633580a9f231b4eed864dd40"
+  "${APP_DIR}/backend/open_webui/routers/audio/__init__.py" \
+  "${APP_DIR}/backend/open_webui/routers/audio/__init__.py.orig" \
+  "${PATCH_DIR}/audio_init.py" \
+  "f22233f795444da1773f07043e478b77f915bde5633580a9f231b4eed864dd40" \
+  "9086332426e7c2dc1f8745938937ad0d05cfbfe6e49154cb68b7fd12a1e9951f"
 
 apply_verified_patch \
   "audio_realtime.py" \
-  "/app/backend/open_webui/routers/audio/realtime.py" \
-  "/app/backend/open_webui/routers/audio/realtime.py.orig" \
-  "/opt/realtime-patch/audio_realtime.py" \
-  "0226a1501401e08804c3501474de847e454d12f98ae938eb83cfc678e1b4a830"
+  "${APP_DIR}/backend/open_webui/routers/audio/realtime.py" \
+  "${APP_DIR}/backend/open_webui/routers/audio/realtime.py.orig" \
+  "${PATCH_DIR}/audio_realtime.py" \
+  "0226a1501401e08804c3501474de847e454d12f98ae938eb83cfc678e1b4a830" \
+  "36e806ac434bf7e0025179f7da227db3150863821388152aad42031c983d5cc0"
 
-if [[ -f /opt/realtime-patch/asset_versioner.py ]]; then
-  python3 /opt/realtime-patch/asset_versioner.py --build-dir /app/build --seeds B1EqPYAs.js CaoI0pp2.js
+if [[ -f "${PATCH_DIR}/asset_versioner.py" ]]; then
+  python3 "${PATCH_DIR}/asset_versioner.py" --build-dir "${APP_DIR}/build" --seeds B1EqPYAs.js CaoI0pp2.js
 fi
 
 bootstrap_tools_and_connections
 
-exec bash /app/backend/start.sh "$@"
+exec bash "${APP_DIR}/backend/start.sh" "$@"
