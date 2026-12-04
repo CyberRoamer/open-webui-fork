@@ -25,6 +25,29 @@ MANIFEST_REL = ".patch-asset-manifest.json"
 BACKUP_REL = ".patch-asset-orig"
 VERSIONED_NAME_RE = re.compile(r"\.p[0-9a-f]{8}\.js$")
 JS_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9_.$-])([A-Za-z0-9_.-]+\.js)(?![A-Za-z0-9_.$-])")
+SOURCEMAP_COMMENT_RE = re.compile(r"(?:\r?\n)?[ \t]*//[#@]\s*sourceMappingURL=([^\r\n]+)")
+
+
+def _strip_all_sourcemap_comments(txt: str) -> str:
+    return SOURCEMAP_COMMENT_RE.sub("", txt)
+
+
+def _strip_dangling_sourcemap_comments(txt: str, file_dir: Path) -> tuple[str, bool]:
+    changed = False
+
+    def _rep(match: re.Match[str]) -> str:
+        nonlocal changed
+        target = match.group(1).strip()
+        if not target or target.startswith("data:"):
+            return match.group(0)
+        map_path = (file_dir / target).resolve()
+        if map_path.is_file():
+            return match.group(0)
+        changed = True
+        return ""
+
+    out = SOURCEMAP_COMMENT_RE.sub(_rep, txt)
+    return out, changed
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -193,11 +216,12 @@ def version_build_assets(
     for rel in sorted(affected_rels):
         new_rel = rel_rename[rel]
         new_text, _ = _rewrite_text(js_texts[rel])
+        new_text = _strip_all_sourcemap_comments(new_text)
         dst = build_dir / new_rel
         _atomic_write_bytes(dst, new_text.encode("utf-8"))
         generated_files.append(new_rel)
 
-    # Rewrite static HTML/JSON entrypoints (e.g. index.html) after backing up originals
+    # Rewrite static HTML/JSON entrypoints (e.g. index.html) and strip dangling static .map refs
     backup_root = build_dir / BACKUP_REL
     rewritten_static_files: List[str] = []
     for root, _, fns in os.walk(build_dir):
@@ -207,12 +231,16 @@ def version_build_assets(
         if len(rel_dir.parts) >= 2 and rel_dir.parts[0] == "_app" and rel_dir.parts[1] == "immutable":
             continue
         for fn in sorted(fns):
-            if not fn.endswith((".html", ".json")):
-                continue
             full = Path(root) / fn
             rel = full.relative_to(build_dir).as_posix()
-            raw_txt = full.read_text(encoding="utf-8", errors="ignore")
-            new_txt, changed = _rewrite_text(raw_txt)
+            if fn.endswith(".js"):
+                raw_txt = full.read_text(encoding="utf-8", errors="ignore")
+                new_txt, changed = _strip_dangling_sourcemap_comments(raw_txt, full.parent)
+            elif fn.endswith((".html", ".json")):
+                raw_txt = full.read_text(encoding="utf-8", errors="ignore")
+                new_txt, changed = _rewrite_text(raw_txt)
+            else:
+                continue
             if changed:
                 bak = backup_root / rel
                 bak.parent.mkdir(parents=True, exist_ok=True)

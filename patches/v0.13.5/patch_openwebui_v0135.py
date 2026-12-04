@@ -43,7 +43,7 @@ TARGETS: tuple[PatchTarget, ...] = (
         filename="B1EqPYAs.js",
         orig_filename="B1EqPYAs.js.orig",
         expected_orig_sha256="29d6b2a2e76eff38c3bd7602c006459ed8d19c405eeaa06b28da52b81347e31c",
-        expected_patched_sha256="c9886b04b5e08a30438caab882573de3dc088be86fceebb779ca150716c73d8a",
+        expected_patched_sha256="619b37a7a0f7404cf5dcdd7b164e62d01530e3009bcec53caea9273ab08e9873",
     ),
     PatchTarget(
         name="CaoI0pp2.js",

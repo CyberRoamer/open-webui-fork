@@ -95,14 +95,16 @@ class TestVoiceLLMReadinessStep9(unittest.TestCase):
         self.assertIn('data-testid="call-voice-toggle"', b1)
         self.assertIn('data-testid="call-stt-pill"', b1)
         self.assertIn('data-testid="call-tts-pill"', b1)
-        self.assertIn('data-testid="call-stt-model" title="Whisper STT model" style="max-width:min(6.75rem,28vw);min-width:0;flex-shrink:1"', b1)
+        self.assertIn('data-testid="call-stt-model" title="STT preset or Whisper model"', b1)
+        pill_html = b1[b1.index('data-testid="call-stt-pill"'):b1.index('data-testid="call-lang-sync"')]
+        self.assertLess(pill_html.index('data-testid="call-stt-model"'), pill_html.index('data-testid="call-stt-language"'))
         self.assertIn('<span class="opacity-70 shrink-0 whitespace-nowrap">STT</span>', b1)
         self.assertIn('<span class="whitespace-nowrap">Enforce</span>', b1)
         self.assertIn("window.__owuiSetVisible=", b1)
         self.assertIn("window.__owuiSyncVoiceLlmControls=", b1)
         self.assertIn("window.__owuiApplyVoiceLockDom=", b1)
         self.assertNotIn('!E()?.connected&&!E()?.connecting&&!E()?.error&&G()', b1)
-        self.assertIn('data-testid="call-tts-preset"', b1)
+        self.assertNotIn('data-testid="call-tts-preset"', b1)
         self.assertIn('data-testid="call-tts-engine"', b1)
         self.assertIn('data-testid="call-tts-voice"', b1)
         self.assertIn('rounded-2xl', b1)
@@ -286,7 +288,7 @@ assert.equal(preStt.capsLoaded, false);
 assert.equal(preStt.coerced, false);
 assert.equal(preStt.nextLang, "fr");
 
-const preTts = window.__owuiGetTtsCascadeMeta(null, {{ preset: "tts-piper", engine: "kokoro", language: "fr", voice: "af_heart" }}, [["en", "English"], ["fr", "French"]]);
+const preTts = window.__owuiGetTtsCascadeMeta(null, {{ preset: "", engine: "kokoro", language: "fr", voice: "af_heart" }}, [["en", "English"], ["fr", "French"]]);
 assert.equal(preTts.capsLoaded, false);
 assert.equal(preTts.coerced, false);
 assert.equal(preTts.nextEngine, "kokoro");
@@ -338,9 +340,26 @@ assert.equal(sttMulti.rows[0][0], "");
 assert.equal(sttMulti.nextLang, "fr");
 assert.equal(sttMulti.coerced, false);
 
-// TTS cascade: Kokoro filters languages to ['en'] & voices to Heart, coercing incompatible 'fr' -> 'en'
-const ttsK = window.__owuiGetTtsCascadeMeta(sampleCaps, {{ preset: "", engine: "kokoro", language: "fr", voice: "fr_FR-siwis-medium" }}, []);
+// STT Auto option restricts language dropdown to Auto only & coerces non-empty lang -> ''
+const sttAutoOnly = window.__owuiApplySttCascade(sampleCaps, "", "fr", []);
+assert.deepEqual(sttAutoOnly.rows, [["", "Auto"]]);
+assert.equal(sttAutoOnly.nextLang, "");
+assert.equal(sttAutoOnly.coerced, true);
+
+// TTS Auto option restricts language & voice dropdowns to Auto only
+const ttsAutoOnly = window.__owuiGetTtsCascadeMeta(sampleCaps, {{ preset: "", engine: "", language: "en", voice: "af_heart" }}, []);
+assert.equal(ttsAutoOnly.nextTarget, "");
+assert.deepEqual(ttsAutoOnly.langRows, [["", "Auto"]]);
+assert.deepEqual(ttsAutoOnly.voiceRows, [["", "Auto"]]);
+assert.equal(ttsAutoOnly.nextLang, "");
+assert.equal(ttsAutoOnly.nextVoice, "");
+assert.equal(ttsAutoOnly.coerced, true);
+
+// Combined TTS cascade: engine:kokoro filters languages to ['en'] & voices to Heart, coercing incompatible 'fr' -> 'en'
+const ttsK = window.__owuiGetTtsCascadeMeta(sampleCaps, {{ target: "engine:kokoro", language: "fr", voice: "fr_FR-siwis-medium" }}, []);
 assert.equal(ttsK.capsLoaded, true);
+assert.equal(ttsK.nextTarget, "engine:kokoro");
+assert.equal(ttsK.nextPreset, "");
 assert.equal(ttsK.nextEngine, "kokoro");
 assert.equal(ttsK.nextLang, "en");
 assert.equal(ttsK.nextVoice, "");
@@ -349,7 +368,8 @@ assert.deepEqual(ttsK.langRows, [["", "Auto"], ["en", "English"]]);
 assert.deepEqual(ttsK.voiceRows.map(r => r[0]), ["", "af_heart"]);
 
 // Switching from Kokoro voice to pinned Piper preset coerces engine & voice cleanly
-const ttsP = window.__owuiGetTtsCascadeMeta(sampleCaps, {{ preset: "tts-piper", engine: "kokoro", language: "en", voice: "af_heart" }}, []);
+const ttsP = window.__owuiGetTtsCascadeMeta(sampleCaps, {{ target: "preset:tts-piper", language: "en", voice: "af_heart" }}, []);
+assert.equal(ttsP.nextTarget, "preset:tts-piper");
 assert.equal(ttsP.nextPreset, "tts-piper");
 assert.equal(ttsP.nextEngine, "");
 assert.equal(ttsP.nextLang, "en");
@@ -357,14 +377,12 @@ assert.equal(ttsP.nextVoice, "");
 assert.equal(ttsP.coerced, true);
 assert.deepEqual(ttsP.voiceRows.map(r => r[0]), ["", "en_US-lessac-medium"]);
 
-// Voice lock disables preset/engine/voice selects too
-const ttsPresetSel = makeNode("select"), ttsEngineSel = makeNode("select"), ttsVoiceSel = makeNode("select");
-window.__owuiApplyVoiceLockDom(true, {{ ...lockEls, ttsPresetSel, ttsEngineSel, ttsVoiceSel }});
-assert.equal(ttsPresetSel.disabled, true);
+// Voice lock disables engine/lang/voice selects
+const ttsEngineSel = makeNode("select"), ttsVoiceSel = makeNode("select");
+window.__owuiApplyVoiceLockDom(true, {{ ...lockEls, ttsEngineSel, ttsVoiceSel }});
 assert.equal(ttsEngineSel.disabled, true);
 assert.equal(ttsVoiceSel.disabled, true);
-window.__owuiApplyVoiceLockDom(false, {{ ...lockEls, ttsPresetSel, ttsEngineSel, ttsVoiceSel }});
-assert.equal(ttsPresetSel.disabled, false);
+window.__owuiApplyVoiceLockDom(false, {{ ...lockEls, ttsEngineSel, ttsVoiceSel }});
 assert.equal(ttsEngineSel.disabled, false);
 assert.equal(ttsVoiceSel.disabled, false);
 
@@ -585,6 +603,35 @@ console.log("STEP9_NODE_OK");
         self.assertIn("elif tts_voice_auto and (tts_preset or tts_engine or not override.voice):", rt_src)
         self.assertIn("**({'preset': tts_preset} if tts_preset else {}),", rt_src)
         self.assertIn("**({'engine': tts_engine} if tts_engine else {}),", rt_src)
+
+    def test_asset_versioner_strips_stale_and_dangling_source_maps(self):
+        import tempfile
+
+        spec = importlib.util.spec_from_file_location("owui_test_av", PATCHES_V0135 / "asset_versioner.py")
+        av = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(av)
+
+        with tempfile.TemporaryDirectory() as td:
+            bdir = Path(td)
+            chunks = bdir / "_app" / "immutable" / "chunks"
+            vis = bdir / "visualizations"
+            chunks.mkdir(parents=True)
+            vis.mkdir(parents=True)
+
+            (chunks / "B1EqPYAs.js").write_text("export const x=1;\n//# sourceMappingURL=B1EqPYAs.js.map\n", encoding="utf-8")
+            (chunks / "CaoI0pp2.js").write_text("export const y=2;\n//# sourceMappingURL=CaoI0pp2.js.map\n", encoding="utf-8")
+            (vis / "chart.umd.min.js").write_text("!function(){}()\n//# sourceMappingURL=chart.umd.min.js.map\n", encoding="utf-8")
+            (vis / "valid.js").write_text("!function(){}()\n//# sourceMappingURL=valid.js.map\n", encoding="utf-8")
+            (vis / "valid.js.map").write_text("{}", encoding="utf-8")
+
+            mapping = av.version_build_assets(bdir, seeds=("B1EqPYAs.js", "CaoI0pp2.js"))
+            ver_b1 = (bdir / mapping["_app/immutable/chunks/B1EqPYAs.js"]).read_text(encoding="utf-8")
+            self.assertNotIn("sourceMappingURL", ver_b1)
+            self.assertNotIn("sourceMappingURL", (vis / "chart.umd.min.js").read_text(encoding="utf-8"))
+            self.assertIn("sourceMappingURL=valid.js.map", (vis / "valid.js").read_text(encoding="utf-8"))
+
+            av.restore_previous_versioning(bdir)
+            self.assertIn("sourceMappingURL=chart.umd.min.js.map", (vis / "chart.umd.min.js").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
