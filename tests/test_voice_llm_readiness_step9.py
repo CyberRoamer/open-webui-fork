@@ -93,6 +93,8 @@ class TestVoiceLLMReadinessStep9(unittest.TestCase):
         self.assertIn('data-testid="call-llm-model"', b1)
         self.assertIn('data-testid="call-llm-load"', b1)
         self.assertIn('data-testid="call-voice-toggle"', b1)
+        self.assertIn('data-testid="call-caption-text" class="max-h-24 sm:max-h-28 overflow-y-auto', b1)
+        self.assertNotIn('data-testid="call-caption-text" class="line-clamp-3', b1)
         self.assertIn('r(Wt,[tgt])', b1)
         self.assertIn('r(Br,[tgt])', b1)
         self.assertIn('data-testid="call-stt-pill"', b1)
@@ -441,6 +443,40 @@ assert.equal(ttsVoiceSel.disabled, true);
 window.__owuiApplyVoiceLockDom(false, {{ ...lockEls, ttsEngineSel, ttsVoiceSel }});
 assert.equal(ttsEngineSel.disabled, false);
 assert.equal(ttsVoiceSel.disabled, false);
+
+// Live captions: user keeps full scrollable text; assistant splits long response into timed segments
+const capBox = makeVisEl(), capREl = {{ ...makeVisEl(), textContent: "" }}, capTEl = {{ ...makeVisEl(), textContent: "", scrollTop: 99 }};
+const capSt = {{}};
+const longUser = "First sentence from user asking a long detailed question about audio pipeline and caption scrolling behavior. Second sentence continues here so total exceeds three lines without any truncation.";
+window.__owuiRenderLiveCaptions(capBox, capREl, capTEl, "You", longUser, capSt);
+assert.equal(capBox.classList.s.has("hidden"), false);
+assert.equal(capREl.textContent, "You");
+assert.equal(capTEl.textContent, longUser);
+assert.equal(capTEl.scrollTop, 0);
+
+const longAsst = "This is the first complete sentence of a detailed assistant reply that should stay readable on screen without overflowing. Here is the second independent sentence explaining the next part clearly. And finally here is the third sentence concluding the explanation.";
+const split = window.__owuiSplitCaptionSegments(longAsst, 125);
+assert.ok(split.segments.length >= 2);
+assert.ok(split.segments.every(sg => sg.length <= 125));
+assert.equal(split.weights[split.weights.length - 1], 1);
+
+const drivenSegs = [];
+const mockAudio = {{ duration: 10, currentTime: 0, src: "blob:test" }};
+const stopDrv = window.__owuiDriveAudioCaptions(longAsst, {{ maxChars: 125, getAudioEl: () => mockAudio }}, s0 => drivenSegs.push(s0));
+assert.equal(drivenSegs[0], split.segments[0]);
+mockAudio.currentTime = 8.5;
+await new Promise(r0 => setTimeout(r0, 180));
+assert.equal(drivenSegs[drivenSegs.length - 1], split.segments[split.segments.length - 1]);
+stopDrv();
+
+// Timer-driven streaming/Realtime response caption starts at segment 0 cleanly and clears on empty reset
+window.__owuiRenderLiveCaptions(capBox, capREl, capTEl, "Assistant", longAsst, capSt);
+assert.equal(capREl.textContent, "Speaking");
+assert.ok(capTEl.textContent.length <= 145);
+assert.ok(longAsst.startsWith(capTEl.textContent));
+window.__owuiRenderLiveCaptions(capBox, capREl, capTEl, "", "", capSt);
+assert.equal(capBox.classList.s.has("hidden"), true);
+assert.equal(capTEl.textContent, "");
 
 console.log("STEP9_NODE_OK");
 """

@@ -283,6 +283,65 @@ VOICE_LLM_HELPER_JS = (
     "if(aborted())return null;emit(latest);if(latest?.ready)return latest;"
     'if(latest?.status==="failed"||latest?.status==="unavailable")throw new Error(latest?.error?.message||`Failed loading "${tgt}"`)}'
     'throw new Error(`Timed out waiting for model "${tgt}" to become ready.`)};'
+    'window.__owuiSplitCaptionSegments=(raw,maxChars=145)=>{'
+    'const txt=String(raw||"").replace(/[ \\t\\r]+/g," ").replace(/\\n{3,}/g,"\\n\\n").trim();'
+    'if(!txt)return{segments:[],weights:[]};'
+    'const mc=Math.max(40,Number(maxChars)||145);'
+    'if(txt.length<=mc)return{segments:[txt],weights:[1]};'
+    'const sents=txt.split(/(?<=[.!?\\u0964\\u3002\\uff01\\uff1f])\\s+|\\n+/).map(x=>x.trim()).filter(Boolean);'
+    'const pieces=[];'
+    'const pushWords=s=>{const ws=s.split(/\\s+/).filter(Boolean);let cur="";'
+    'for(const w of ws){if(!cur){cur=w}else if(cur.length+1+w.length<=mc){cur+=` ${w}`}else{pieces.push(cur);cur=w}}if(cur)pieces.push(cur)};'
+    'for(const sn of sents){if(sn.length<=mc){pieces.push(sn);continue}'
+    'const cls=sn.split(/(?<=[,;:\\u2014-])\\s+/).map(x=>x.trim()).filter(Boolean);'
+    'if(cls.length>1){let cb="";for(const cl of cls){if(cl.length>mc){if(cb){pieces.push(cb);cb=""}pushWords(cl)}else if(!cb){cb=cl}else if(cb.length+1+cl.length<=mc){cb+=` ${cl}`}else{pieces.push(cb);cb=cl}}if(cb)pieces.push(cb)}else{pushWords(sn)}}'
+    'const segments=[];let acc="";'
+    'for(const pc of pieces){if(!acc){acc=pc}else if(acc.length+1+pc.length<=mc){acc+=` ${pc}`}else{segments.push(acc);acc=pc}}'
+    'if(acc)segments.push(acc);'
+    'const tot=Math.max(1,segments.reduce((a,s)=>a+s.length,0));let run=0;'
+    'const weights=segments.map(s=>{run+=s.length;return run/tot});'
+    'return{segments,weights}};'
+    'window.__owuiDriveAudioCaptions=(text,opts,onSeg,sig)=>{'
+    'const {segments,weights}=window.__owuiSplitCaptionSegments(text,opts?.maxChars||145);'
+    'if(!segments.length){try{onSeg?.("")}catch{}return()=>{}}'
+    'let idx=0,stopped=!1;const emit=i=>{if(stopped)return;idx=i;try{onSeg?.(segments[i]||"")}catch{}};'
+    'emit(0);if(segments.length<=1)return()=>{stopped=!0};'
+    'const t0=Date.now(),rate=Math.max(.5,Number(opts?.rate||1)),estMs=Math.max(2e3,Math.round(String(text||"").length*(68/rate)));'
+    'const pick=()=>{if(stopped)return;const aEl=typeof opts?.getAudioEl==="function"?opts.getAudioEl():opts?.audioEl;'
+    'let ratio=0;if(aEl&&Number.isFinite(aEl.duration)&&aEl.duration>.25&&aEl.src){ratio=Math.min(1,Math.max(0,aEl.currentTime/aEl.duration))}'
+    'else{ratio=Math.min(1,Math.max(0,(Date.now()-t0)/estMs))}'
+    'let ni=weights.findIndex(w=>ratio<=w);if(ni<0)ni=segments.length-1;if(ni!==idx)emit(ni)};'
+    'const iv=setInterval(pick,150);'
+    'const stop=()=>{if(stopped)return;stopped=!0;clearInterval(iv);sig?.removeEventListener?.("abort",stop)};'
+    'sig?.addEventListener?.("abort",stop,{once:!0});return stop};'
+    'window.__owuiRenderLiveCaptions=(capBox,capREl,capTEl,role,rawText,st0)=>{'
+    'const st=st0||(window.__owuiDefaultCapSt||(window.__owuiDefaultCapSt={}));'
+    'const cr=String(role||""),txt=String(rawText||"").trim();'
+    'capBox?.classList?.toggle?.("hidden",!txt);'
+    'if(!txt){clearTimeout(st.timer);st.timer=null;st.role="";st.fullText="";st.idx=0;st.shownAt=0;st.segs=[];if(capTEl)capTEl.textContent="";return}'
+    'if(capREl){capREl.textContent=cr==="You"?"You":(cr==="Assistant"?"Speaking":"");capREl.classList?.toggle?.("text-sky-300",cr==="You");capREl.classList?.toggle?.("text-emerald-300",cr==="Assistant")}'
+    'if(!capTEl)return;'
+    'if(cr!=="Assistant"){clearTimeout(st.timer);st.timer=null;const chg=st.role!==cr||st.fullText!==txt;'
+    'st.role=cr;st.fullText=txt;st.idx=0;st.shownAt=Date.now();st.segs=[txt];'
+    'capTEl.classList?.toggle?.("text-left",txt.length>85||txt.includes("\\n"));'
+    'if(capTEl.textContent!==txt)capTEl.textContent=txt;if(chg)capTEl.scrollTop=0;return}'
+    'const{segments}=window.__owuiSplitCaptionSegments(txt,145);'
+    'if(segments.length<=1){clearTimeout(st.timer);st.timer=null;const showTxt=segments[0]||txt;'
+    'st.role=cr;st.fullText=txt;st.idx=0;st.shownAt=Date.now();st.segs=segments;'
+    'capTEl.classList?.toggle?.("text-left",showTxt.length>85||showTxt.includes("\\n"));'
+    'if(capTEl.textContent!==showTxt)capTEl.textContent=showTxt;return}'
+    'const prevPref=String(st.fullText||"").slice(0,Math.min(20,txt.length));'
+    'const sameTurn=st.role==="Assistant"&&prevPref&&txt.slice(0,prevPref.length)===prevPref;'
+    'if(!sameTurn){st.idx=0;st.shownAt=Date.now()}'
+    'st.role="Assistant";st.fullText=txt;st.segs=segments;st.idx=Math.max(0,Math.min(st.idx||0,segments.length-1));'
+    'const now=Date.now(),durOf=s=>Math.max(1800,Math.min(9e3,Math.round(String(s||"").length*68)));'
+    'let segMs=durOf(segments[st.idx]),el=Math.max(0,now-(st.shownAt||now));'
+    'for(;st.idx<segments.length-1&&el>=segMs;){st.idx+=1;st.shownAt=(st.shownAt||now)+segMs;el=Math.max(0,now-st.shownAt);segMs=durOf(segments[st.idx])}'
+    'clearTimeout(st.timer);st.timer=null;'
+    'if(st.idx<segments.length-1){st.timer=setTimeout(()=>window.__owuiRenderLiveCaptions(capBox,capREl,capTEl,cr,st.fullText,st),Math.max(80,segMs-el))}'
+    'const disp=segments[st.idx]||txt;'
+    'capTEl.classList?.toggle?.("text-left",disp.length>85||disp.includes("\\n"));'
+    'if(capTEl.textContent!==disp){capTEl.textContent=disp;capTEl.scrollTop=0}};'
     "})();"
 )
 
@@ -566,7 +625,7 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         '_ttsCbW=bt.querySelector(\'[data-testid="call-tts-enforce-wrap"]\'),'
         '_capBox=bt.querySelector(\'[data-testid="call-live-captions"]\'),'
         '_capREl=bt.querySelector(\'[data-testid="call-caption-role"]\'),'
-        '_capTEl=bt.querySelector(\'[data-testid="call-caption-text"]\');'
+        '_capTEl=bt.querySelector(\'[data-testid="call-caption-text"]\'),_g4CapSt={};'
         'const _renderG4Opts=(cp,persistCoerce)=>{'
         'window.__owuiSyncVoiceFeatureDom?.({sttPill:_sttPill,ttsPill:_ttsPill,syncBtn:_syncBtn},cp,!1);'
         'const mv0=_effSttModel(cp),sCas=window.__owuiApplySttCascade(cp,mv0,e(_sttLocal),_STT_LANGS);'
@@ -599,9 +658,10 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         '_syncG4Ui(window.__owuiVoiceLlmSnap);_renderG4Opts(window.__owuiAudioCapsCache,!1);'
         'if(_sttCb)_sttCb.checked=se;if(_ttsCb)_ttsCb.checked=te0;'
         'window.__owuiApplyVoiceLockDom(lk,{sttPill:_sttPill,ttsPill:_ttsPill,sttSel:_sel,sttModel:_mSel,sttCb:_sttCb,sttCbW:_sttCbW,sttLv:Boolean(_sel?.value||lv),ttsEngineSel:_teSel,ttsSel:_tSel,ttsVoiceSel:_tvSel,ttsCb:_ttsCb,ttsCbW:_ttsCbW,ttsTl:Boolean(_tSel?.value||tl),syncBtn:_syncBtn});'
-        'if(_capBox){_capBox.classList.toggle("hidden",!ct0);if(_capREl){'
+        'window.__owuiRenderLiveCaptions?.(_capBox,_capREl,_capTEl,cr,ct0,_g4CapSt)});l(ot,bt)}'
     )
-    content = _replace_once(content, old_g4_render_block, new_g4_render_block, "G4 _sttRender STT/TTS cascade + Load/Start/Stop + section locking")
+    old_g4_render_block_full = old_g4_render_block + '_capREl.textContent=cr==="You"?"You":(cr==="Assistant"?"Speaking":"");_capREl.classList.toggle("text-sky-300",cr==="You");_capREl.classList.toggle("text-emerald-300",cr==="Assistant")}if(_capTEl)_capTEl.textContent=ct0}});l(ot,bt)}'
+    content = _replace_once(content, old_g4_render_block_full, new_g4_render_block, "G4 _sttRender STT/TTS cascade + Load/Start/Stop + section locking")
 
     # 6. Show truthful status in G4 `sa` & retry Load on error tap when stopped
     old_g4_sa = 'sa=ot=>{var bt=cn();f(jt=>g(bt,jt),[()=>(E(),t(()=>E().t("Listening...")))]),l(ot,bt)}'
@@ -872,6 +932,38 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         '_scOn=localStorage.getItem("speech_coach_enabled")==="true",',
         '_scOn=localStorage.getItem("speech_coach_enabled")==="true"&&Boolean(window.__owuiIsCoachSupported?.()),',
         "G4 gate speech_coach transcription on API support",
+    )
+
+    # 11. Scrollable user captions + timed segmented response captions across G4 & t3
+    content = _replace_once(
+        content,
+        '<div data-testid="call-caption-text" class="line-clamp-3 break-words"></div>',
+        '<div data-testid="call-caption-text" class="max-h-24 sm:max-h-28 overflow-y-auto break-words whitespace-pre-wrap overscroll-contain px-0.5"></div>',
+        "call-caption-text scrollable without line-clamp ellipsis",
+    )
+    content = _replace_once(
+        content,
+        'if(_capBox){_capBox.classList.toggle("hidden",!ct0);if(_capREl){_capREl.textContent=cr==="You"?"You":(cr==="Assistant"?"Speaking":"");_capREl.classList.toggle("text-sky-300",cr==="You");_capREl.classList.toggle("text-emerald-300",cr==="Assistant")}if(_capTEl)_capTEl.textContent=ct0}});xe.insertBefore(_sttEl,ze)',
+        'window.__owuiRenderLiveCaptions?.(_capBox,_capREl,_capTEl,cr,ct0,_rtCapSt)});xe.insertBefore(_sttEl,ze)',
+        "t3 live captions segmented timer renderer",
+    )
+    content = _replace_once(
+        content,
+        '_rtTtsPill=_sttEl.querySelector(\'[data-testid="call-tts-pill"]\');',
+        '_rtTtsPill=_sttEl.querySelector(\'[data-testid="call-tts-pill"]\'),_rtCapSt={};',
+        "t3 _rtCapSt state",
+    )
+    content = _replace_once(
+        content,
+        '_ttsPlayingMsg=vt;_setCap("Assistant",rec.text);try{if(rec.synthFallback){playRes=await de(rec.text,xt)}else{playRes=await Ae(rec,xt)}}finally{if(_ttsPlayingMsg===vt)_ttsPlayingMsg=""}',
+        '_ttsPlayingMsg=vt;const _capDrv=window.__owuiDriveAudioCaptions?.(rec.text,{getAudioEl:()=>rec.synthFallback?null:e(V),rate:c().audio?.tts?.playbackRate??1},sg=>_setCap("Assistant",sg),xt);try{if(rec.synthFallback){playRes=await de(rec.text,xt)}else{playRes=await Ae(rec,xt)}}finally{_capDrv?.();if(_ttsPlayingMsg===vt)_ttsPlayingMsg=""}',
+        "G4 Xe synchronized audio-driven response captions",
+    )
+    content = _replace_once(
+        content,
+        '_setCap("Assistant",txt),r(fe,!0),r(_hasSpoken,!0),_syncDbg();try{if(c().audio?.tts?.engine!=="browser-kokoro"&&!w()?.audio?.tts?.engine){await de(txt,sig)}else{const ok=await _ttsSynthesizeWithRetry(rec,sig);if(ok&&!sig.aborted&&epoch===_auVoiceEpoch){await Ae(rec,sig)}}}catch{}finally{',
+        'r(fe,!0),r(_hasSpoken,!0),_syncDbg();const _auCapDrv=window.__owuiDriveAudioCaptions?.(txt,{getAudioEl:()=>(c().audio?.tts?.engine!=="browser-kokoro"&&!w()?.audio?.tts?.engine)?null:e(V),rate:c().audio?.tts?.playbackRate??1},sg=>_setCap("Assistant",sg),sig);try{if(c().audio?.tts?.engine!=="browser-kokoro"&&!w()?.audio?.tts?.engine){await de(txt,sig)}else{const ok=await _ttsSynthesizeWithRetry(rec,sig);if(ok&&!sig.aborted&&epoch===_auVoiceEpoch){await Ae(rec,sig)}}}catch{}finally{_auCapDrv?.();',
+        "G4 ask_user synchronized audio-driven response captions",
     )
 
     return content
