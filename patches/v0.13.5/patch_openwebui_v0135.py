@@ -79,7 +79,7 @@ TARGETS: tuple[PatchTarget, ...] = (
         filename="middleware.py",
         orig_filename="middleware.py.orig",
         expected_orig_sha256="919b4dc69c6356d65ed1198467710f00933de3b08825f5c5b96a5f3d5f066f7d",
-        expected_patched_sha256="27af135db687dd76dbd37bc4d959830088158f505165d8632c6718f221daa7e8",
+        expected_patched_sha256="fbfe0a15b631dde2a20c5d813416460d554ec5ac023b77cca094011e7dc5110d",
     ),
     PatchTarget(
         name="headers.py",

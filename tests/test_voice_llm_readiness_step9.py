@@ -931,6 +931,14 @@ console.log("COACH_LANG_NODE_OK");
         self.assertFalse(res_openai["features"]["tts_selection"])
         self.assertFalse(res_openai["features"]["speech_coach"])
 
+    def test_middleware_skips_enable_thinking_false_for_instruct_models(self):
+        import ast
+        mw_path = PATCHES_V0135 / "middleware.py"
+        src = mw_path.read_text(encoding="utf-8")
+        ast.parse(src, filename=str(mw_path))
+        self.assertIn("_voice_model_hint", src)
+        self.assertIn("'instruct' in _voice_model_hint and 'thinking' not in _voice_model_hint", src)
+
 
 if __name__ == "__main__":
     unittest.main()

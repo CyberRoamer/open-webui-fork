@@ -2438,11 +2438,21 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     extra_params['__features__'] = features
     if features:
         if 'voice' in features and features['voice']:
-            existing_template_kwargs = form_data.get('chat_template_kwargs')
-            if not isinstance(existing_template_kwargs, dict):
-                form_data['chat_template_kwargs'] = {'enable_thinking': False}
-            elif 'enable_thinking' not in existing_template_kwargs:
-                form_data['chat_template_kwargs'] = {**existing_template_kwargs, 'enable_thinking': False}
+            _voice_model_hint = ' '.join(
+                str(x)
+                for x in (
+                    form_data.get('model'),
+                    model.get('id') if isinstance(model, dict) else None,
+                    model.get('name') if isinstance(model, dict) else None,
+                )
+                if x
+            ).lower()
+            if not ('instruct' in _voice_model_hint and 'thinking' not in _voice_model_hint):
+                existing_template_kwargs = form_data.get('chat_template_kwargs')
+                if not isinstance(existing_template_kwargs, dict):
+                    form_data['chat_template_kwargs'] = {'enable_thinking': False}
+                elif 'enable_thinking' not in existing_template_kwargs:
+                    form_data['chat_template_kwargs'] = {**existing_template_kwargs, 'enable_thinking': False}
             metadata['voice_mode'] = True
             if await Config.get('task.voice.prompt.enable'):
                 template = await Config.get('task.voice.prompt_template')
