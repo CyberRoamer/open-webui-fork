@@ -93,6 +93,8 @@ class TestVoiceLLMReadinessStep9(unittest.TestCase):
         self.assertIn('data-testid="call-llm-model"', b1)
         self.assertIn('data-testid="call-llm-load"', b1)
         self.assertIn('data-testid="call-voice-toggle"', b1)
+        self.assertIn('r(Wt,[tgt])', b1)
+        self.assertIn('r(Br,[tgt])', b1)
         self.assertIn('data-testid="call-stt-pill"', b1)
         self.assertIn('data-testid="call-tts-pill"', b1)
         self.assertIn('data-testid="call-stt-model" title="STT preset or Whisper model"', b1)

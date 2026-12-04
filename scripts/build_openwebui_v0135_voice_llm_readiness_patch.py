@@ -795,7 +795,7 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
     new_chat_c2_tail = (
         'error:_=>Nt.error(_)})),(()=>{const _onVoiceSel=ev=>{const want=String(ev?.detail?.modelId||"").trim();'
         'if(!want)return;const all=m()??[];const mt=all.find(x=>x.id===want)||all.find(x=>String(x.id||"").toLowerCase()===want.toLowerCase())||all.find(x=>String(x.name||"").toLowerCase()===want.toLowerCase());'
-        'const tgt=mt?mt.id:want;if(e(Br)?.[0]!==tgt)r(Br,[tgt])};'
+        'const tgt=mt?mt.id:want;if(e(Ur)!==void 0)r(Ur,void 0);const curW=e(Wt);if(!Array.isArray(curW)||curW.length!==1||curW[0]!==tgt)r(Wt,[tgt]);const curB=e(Br);if(!Array.isArray(curB)||curB.length!==1||curB[0]!==tgt)r(Br,[tgt])};'
         'window.addEventListener("owui:voice-select-llm",_onVoiceSel);'
         'return()=>{window.removeEventListener("owui:voice-select-llm",_onVoiceSel);e(_t)?.end()}})()));'
     )
