@@ -1910,47 +1910,142 @@ async def get_voices(request: Request, user=Depends(get_verified_user)):
     return {'voices': [{'id': k, 'name': v} for k, v in (await get_available_voices(request)).items()]}
 
 
+def _is_gateway_caps_url(url: str) -> bool:
+    clean = str(url or '').strip().rstrip('/').lower()
+    if not clean:
+        return False
+    return not (
+        clean.startswith('https://api.openai.com')
+        or clean.startswith('http://api.openai.com')
+    )
+
+
+def _is_gateway_caps_payload(data: object) -> bool:
+    return isinstance(data, dict) and any(
+        k in data for k in ('stt_models', 'stt_presets', 'tts_presets', 'tts_engines', 'features')
+    )
+
+
 @router.get('/capabilities')
 async def get_audio_capabilities(request: Request, user=Depends(get_verified_user)):
-    """Fetch dynamically available STT models and STT/TTS languages via LiteLLM / AI Gateway."""
-    base_url = (
-        (await Config.get('audio.stt.openai.api_base_url'))
-        or (await Config.get('audio.tts.openai.api_base_url'))
-        or ''
-    ).rstrip('/')
-    api_key = (
-        (await Config.get('audio.stt.openai.api_key'))
-        or (await Config.get('audio.tts.openai.api_key'))
-        or ''
+    """Fetch dynamically available STT/TTS capabilities and feature support for configured APIs."""
+    stt_engine = str((await Config.get('audio.stt.engine')) or '').strip().lower()
+    tts_engine = str((await Config.get('audio.tts.engine')) or '').strip().lower()
+    stt_base_url = str((await Config.get('audio.stt.openai.api_base_url')) or '').strip().rstrip('/')
+    stt_api_key = str((await Config.get('audio.stt.openai.api_key')) or '').strip()
+    tts_base_url = str((await Config.get('audio.tts.openai.api_base_url')) or '').strip().rstrip('/')
+    tts_api_key = str((await Config.get('audio.tts.openai.api_key')) or '').strip()
+    rt_provider = str((await Config.get('audio.realtime.provider')) or 'openai').strip().lower()
+    rt_base_url = (
+        str((await Config.get('audio.realtime.openai.api_base_url')) or '').strip().rstrip('/')
+        or stt_base_url
+        or tts_base_url
     )
-    if base_url and not base_url.startswith('https://api.openai.com'):
+    rt_api_key = (
+        str((await Config.get('audio.realtime.openai.api_key')) or '').strip()
+        or stt_api_key
+        or tts_api_key
+    )
+
+    probed: dict[tuple[str, str], Optional[dict]] = {}
+    req_id = request.headers.get('x-request-id') or request.headers.get('x-correlation-id')
+    session = None
+    _timeout = aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST)
+
+    async def _probe(url: str, key: str) -> Optional[dict]:
+        nonlocal session
+        if not _is_gateway_caps_url(url):
+            return None
+        cache_key = (url, key)
+        if cache_key in probed:
+            return probed[cache_key]
+        result: Optional[dict] = None
         try:
-            session = await get_session()
-            _timeout = aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST)
-            req_headers = {'Authorization': f'Bearer {api_key}'} if api_key else {}
-            req_id = request.headers.get('x-request-id') or request.headers.get('x-correlation-id')
+            if session is None:
+                session = await get_session()
+            req_headers = {'Authorization': f'Bearer {key}'} if key else {}
             if req_id:
                 req_headers['X-Request-ID'] = req_id
             async with session.get(
-                f'{base_url}/audio/capabilities',
+                f'{url}/audio/capabilities',
                 headers=req_headers,
                 ssl=AIOHTTP_CLIENT_SESSION_SSL,
                 timeout=_timeout,
             ) as resp:
                 resp.raise_for_status()
                 data = await resp.json()
-                if isinstance(data, dict):
-                    return data
+                if _is_gateway_caps_payload(data):
+                    result = data
         except Exception as e:
-            log.warning('Failed to fetch audio capabilities from %s: %s', base_url, e)
-    return {
-        'stt_models': ['large-v3-turbo'],
-        'stt_presets': [{'id': 'default-stt', 'display_name': 'Default STT Preset', 'provider': 'local', 'is_active_stt': True}],
-        'default_stt_model_english': 'small',
-        'default_stt_model_multilingual': 'large-v3-turbo',
-        'stt_languages': [{'code': '', 'label': 'Auto'}, {'code': 'en', 'label': 'English'}],
-        'tts_languages': [{'code': '', 'label': 'Auto'}, {'code': 'en', 'label': 'English'}],
+            log.warning('Failed to fetch audio capabilities from %s: %s', url, e)
+        probed[cache_key] = result
+        return result
+
+    stt_caps = await _probe(stt_base_url, stt_api_key) if stt_engine == 'openai' else None
+    tts_caps = await _probe(tts_base_url, tts_api_key) if tts_engine == 'openai' else None
+    rt_caps = await _probe(rt_base_url, rt_api_key) if rt_provider == 'openai' else None
+
+    stt_gw_feats = (stt_caps or {}).get('features') if isinstance((stt_caps or {}).get('features'), dict) else {}
+    tts_gw_feats = (tts_caps or {}).get('features') if isinstance((tts_caps or {}).get('features'), dict) else {}
+    rt_gw_feats = (rt_caps or {}).get('features') if isinstance((rt_caps or {}).get('features'), dict) else {}
+
+    std_stt_supported = bool(
+        stt_caps
+        and stt_engine == 'openai'
+        and stt_gw_feats.get('stt_selection', bool(stt_caps.get('stt_models') or stt_caps.get('stt_presets')))
+    )
+    std_tts_supported = bool(
+        tts_caps
+        and tts_engine == 'openai'
+        and tts_gw_feats.get('tts_selection', bool(tts_caps.get('tts_presets') or tts_caps.get('tts_engines')))
+    )
+    std_coach_supported = bool(
+        stt_caps and stt_engine == 'openai' and stt_gw_feats.get('speech_coach', True)
+    )
+    rt_stt_supported = bool(
+        rt_caps
+        and rt_provider == 'openai'
+        and rt_gw_feats.get('stt_selection', bool(rt_caps.get('stt_models') or rt_caps.get('stt_presets')))
+    )
+    rt_tts_supported = bool(
+        rt_caps
+        and rt_provider == 'openai'
+        and rt_gw_feats.get('tts_selection', bool(rt_caps.get('tts_presets') or rt_caps.get('tts_engines')))
+    )
+
+    stt_src = stt_caps or rt_caps
+    tts_src = tts_caps or rt_caps
+    gateway_supported = bool(stt_caps or tts_caps or rt_caps)
+
+    out: dict = {
+        'gateway_supported': gateway_supported,
+        'stt_models': list(stt_src.get('stt_models') or ['large-v3-turbo']) if stt_src else ['whisper-1'],
+        'stt_model_options': list(stt_src.get('stt_model_options') or []) if stt_src else [],
+        'stt_presets': list(stt_src.get('stt_presets') or []) if stt_src else [],
+        'active_stt_preset': stt_src.get('active_stt_preset') if stt_src else None,
+        'default_stt_preset': stt_src.get('default_stt_preset') if stt_src else None,
+        'default_stt_model_english': (stt_src or {}).get('default_stt_model_english', 'small'),
+        'default_stt_model_multilingual': (stt_src or {}).get('default_stt_model_multilingual', 'large-v3-turbo'),
+        'stt_languages': list((stt_src or {}).get('stt_languages') or [{'code': '', 'label': 'Auto'}, {'code': 'en', 'label': 'English'}]),
+        'tts_presets': list(tts_src.get('tts_presets') or []) if tts_src else [],
+        'tts_engines': list(tts_src.get('tts_engines') or []) if tts_src else [],
+        'tts_voices': list(tts_src.get('tts_voices') or []) if tts_src else [],
+        'active_tts_preset': tts_src.get('active_tts_preset') if tts_src else None,
+        'default_tts_preset': tts_src.get('default_tts_preset') if tts_src else None,
+        'tts_languages': list((tts_src or {}).get('tts_languages') or [{'code': '', 'label': 'Auto'}, {'code': 'en', 'label': 'English'}]),
+        'features': {
+            'gateway_supported': gateway_supported,
+            'stt_selection': std_stt_supported,
+            'tts_selection': std_tts_supported,
+            'speech_coach': std_coach_supported,
+            'realtime_stt_selection': rt_stt_supported,
+            'realtime_tts_selection': rt_tts_supported,
+            'stt_engine': stt_engine,
+            'tts_engine': tts_engine,
+            'realtime_provider': rt_provider,
+        },
     }
+    return out
 
 
 class RealtimePrepareForm(BaseModel):

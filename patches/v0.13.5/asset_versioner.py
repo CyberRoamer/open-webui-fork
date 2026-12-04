@@ -19,7 +19,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
-from typing import Dict, Iterable, List, Set
+from typing import Dict, Iterable, List, Optional, Set
 
 MANIFEST_REL = ".patch-asset-manifest.json"
 BACKUP_REL = ".patch-asset-orig"
@@ -32,7 +32,31 @@ def _strip_all_sourcemap_comments(txt: str) -> str:
     return SOURCEMAP_COMMENT_RE.sub("", txt)
 
 
-def _strip_dangling_sourcemap_comments(txt: str, file_dir: Path) -> tuple[str, bool]:
+def _is_usable_sourcemap(map_path: Path, cache: Optional[Dict[Path, bool]] = None) -> bool:
+    if cache is not None and map_path in cache:
+        return cache[map_path]
+    usable = False
+    if map_path.is_file():
+        try:
+            data = json.loads(map_path.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(data, dict):
+                if "sources" in data or "version" in data:
+                    sources = data.get("sources")
+                    usable = isinstance(sources, list) and len(sources) > 0
+                else:
+                    usable = True
+        except Exception:
+            usable = False
+    if cache is not None:
+        cache[map_path] = usable
+    return usable
+
+
+def _strip_dangling_sourcemap_comments(
+    txt: str,
+    file_dir: Path,
+    cache: Optional[Dict[Path, bool]] = None,
+) -> tuple[str, bool]:
     changed = False
 
     def _rep(match: re.Match[str]) -> str:
@@ -41,7 +65,7 @@ def _strip_dangling_sourcemap_comments(txt: str, file_dir: Path) -> tuple[str, b
         if not target or target.startswith("data:"):
             return match.group(0)
         map_path = (file_dir / target).resolve()
-        if map_path.is_file():
+        if _is_usable_sourcemap(map_path, cache):
             return match.group(0)
         changed = True
         return ""
@@ -221,22 +245,26 @@ def version_build_assets(
         _atomic_write_bytes(dst, new_text.encode("utf-8"))
         generated_files.append(new_rel)
 
-    # Rewrite static HTML/JSON entrypoints (e.g. index.html) and strip dangling static .map refs
+    # Rewrite static HTML/JSON entrypoints (e.g. index.html) and strip dangling/empty .map refs across JS assets
     backup_root = build_dir / BACKUP_REL
     rewritten_static_files: List[str] = []
+    map_usable_cache: Dict[Path, bool] = {}
     for root, _, fns in os.walk(build_dir):
         rel_dir = Path(root).relative_to(build_dir)
         if rel_dir.parts and rel_dir.parts[0] in (BACKUP_REL,):
             continue
-        if len(rel_dir.parts) >= 2 and rel_dir.parts[0] == "_app" and rel_dir.parts[1] == "immutable":
-            continue
+        in_immutable = len(rel_dir.parts) >= 2 and rel_dir.parts[0] == "_app" and rel_dir.parts[1] == "immutable"
         for fn in sorted(fns):
             full = Path(root) / fn
             rel = full.relative_to(build_dir).as_posix()
             if fn.endswith(".js"):
+                if fn.endswith(".orig") or VERSIONED_NAME_RE.search(fn) or rel in affected_rels:
+                    continue
                 raw_txt = full.read_text(encoding="utf-8", errors="ignore")
-                new_txt, changed = _strip_dangling_sourcemap_comments(raw_txt, full.parent)
-            elif fn.endswith((".html", ".json")):
+                new_txt, changed = _strip_dangling_sourcemap_comments(
+                    raw_txt, full.parent, cache=map_usable_cache
+                )
+            elif not in_immutable and fn.endswith((".html", ".json")):
                 raw_txt = full.read_text(encoding="utf-8", errors="ignore")
                 new_txt, changed = _rewrite_text(raw_txt)
             else:

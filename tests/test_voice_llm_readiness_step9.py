@@ -377,6 +377,60 @@ assert.equal(ttsP.nextVoice, "");
 assert.equal(ttsP.coerced, true);
 assert.deepEqual(ttsP.voiceRows.map(r => r[0]), ["", "en_US-lessac-medium"]);
 
+// TTS Auto language: only Auto (and multilingual voices if engine has them) appear in Voice dropdown
+const ttsPiperAutoLang = window.__owuiGetTtsCascadeMeta(sampleCaps, {{ target: "engine:piper", language: "", voice: "en_US-lessac-medium" }}, []);
+assert.equal(ttsPiperAutoLang.nextLang, "");
+assert.deepEqual(ttsPiperAutoLang.voiceRows, [["", "Auto"]]);
+assert.equal(ttsPiperAutoLang.nextVoice, "");
+assert.equal(ttsPiperAutoLang.coerced, true);
+
+const multiVoiceCaps = {{
+  ...sampleCaps,
+  tts_engines: [
+    ...sampleCaps.tts_engines,
+    {{ engine_name: "xtts", display_name: "XTTS", operational_status: "ready", voice_count: 2, supported_languages: ["en", "fr"], supports_auto: true }}
+  ],
+  tts_voices: [
+    ...sampleCaps.tts_voices,
+    {{ id: "xtts_en", name: "XTTS En", engine: "xtts", language: "en" }},
+    {{ id: "xtts_multi", name: "XTTS Multi", engine: "xtts", language: "multilingual" }}
+  ]
+}};
+const ttsXttsAuto = window.__owuiGetTtsCascadeMeta(multiVoiceCaps, {{ target: "engine:xtts", language: "", voice: "xtts_en" }}, []);
+assert.equal(ttsXttsAuto.nextLang, "");
+assert.deepEqual(ttsXttsAuto.voiceRows.map(r => r[0]), ["", "xtts_multi"]);
+assert.equal(ttsXttsAuto.nextVoice, "");
+assert.equal(ttsXttsAuto.coerced, true);
+
+// Capability feature visibility gating for Coach, LLM selector, STT, TTS, and Sync
+const makeVisEl = () => ({{ classList: {{ s: new Set(["hidden"]), toggle(c, v) {{ v ? this.s.add(c) : this.s.delete(c); }} }}, style: {{ display: "none" }} }});
+const selWrap = makeVisEl();
+window.__owuiSyncVoiceLlmControls({{ selWrap, selEl: sel, loadBtn, toggleBtn }}, {{ _legacy_gateway: true, llm_selection_supported: false, ready: true, eligible_models: [] }}, {{ listening: false, mode: "standard" }});
+assert.equal(selWrap.style.display, "none");
+assert.equal(toggleBtn.textContent, "Start");
+assert.equal(toggleBtn.disabled, false);
+
+window.__owuiSyncVoiceLlmControls({{ selWrap, selEl: sel, loadBtn, toggleBtn }}, s1, {{ selectedModel: "model-a", activeModel: "model-a", listening: false, mode: "standard" }});
+assert.equal(selWrap.style.display, "inline-flex");
+
+const visStt = makeVisEl(), visTts = makeVisEl(), visSync = makeVisEl(), origById = document.getElementById;
+const fakeCoach = makeVisEl();
+document.getElementById = (id) => (id === "speech-coach-live-container" ? fakeCoach : origById(id));
+const fPartial = window.__owuiSyncVoiceFeatureDom({{ sttPill: visStt, ttsPill: visTts, syncBtn: visSync }}, {{ features: {{ stt_selection: true, tts_selection: false, speech_coach: false }} }}, false);
+assert.equal(fPartial.stt, true);
+assert.equal(fPartial.tts, false);
+assert.equal(fPartial.coach, false);
+assert.equal(visStt.style.display, "inline-flex");
+assert.equal(visTts.style.display, "none");
+assert.equal(visSync.style.display, "none");
+assert.equal(fakeCoach.style.display, "none");
+const fFull = window.__owuiSyncVoiceFeatureDom({{ sttPill: visStt, ttsPill: visTts, syncBtn: visSync }}, {{ features: {{ stt_selection: true, tts_selection: true, speech_coach: true }} }}, false);
+assert.equal(fFull.coach, true);
+assert.equal(visTts.style.display, "inline-flex");
+assert.equal(visSync.style.display, "inline-flex");
+assert.equal(fakeCoach.style.display, "inline-flex");
+document.getElementById = origById;
+
 // Voice lock disables engine/lang/voice selects
 const ttsEngineSel = makeNode("select"), ttsVoiceSel = makeNode("select");
 window.__owuiApplyVoiceLockDom(true, {{ ...lockEls, ttsEngineSel, ttsVoiceSel }});
@@ -614,12 +668,18 @@ console.log("STEP9_NODE_OK");
         with tempfile.TemporaryDirectory() as td:
             bdir = Path(td)
             chunks = bdir / "_app" / "immutable" / "chunks"
+            entry = bdir / "_app" / "immutable" / "entry"
             vis = bdir / "visualizations"
             chunks.mkdir(parents=True)
+            entry.mkdir(parents=True)
             vis.mkdir(parents=True)
 
             (chunks / "B1EqPYAs.js").write_text("export const x=1;\n//# sourceMappingURL=B1EqPYAs.js.map\n", encoding="utf-8")
             (chunks / "CaoI0pp2.js").write_text("export const y=2;\n//# sourceMappingURL=CaoI0pp2.js.map\n", encoding="utf-8")
+            (entry / "start.BDtwWc3v.js").write_text("export const s=1;\n//# sourceMappingURL=start.BDtwWc3v.js.map\n", encoding="utf-8")
+            (entry / "start.BDtwWc3v.js.map").write_text('{"version":3,"file":"start.BDtwWc3v.js","sources":[],"names":[],"mappings":""}', encoding="utf-8")
+            (chunks / "good.js").write_text("export const g=1;\n//# sourceMappingURL=good.js.map\n", encoding="utf-8")
+            (chunks / "good.js.map").write_text('{"version":3,"file":"good.js","sources":["src/good.js"],"mappings":"AAAA"}', encoding="utf-8")
             (vis / "chart.umd.min.js").write_text("!function(){}()\n//# sourceMappingURL=chart.umd.min.js.map\n", encoding="utf-8")
             (vis / "valid.js").write_text("!function(){}()\n//# sourceMappingURL=valid.js.map\n", encoding="utf-8")
             (vis / "valid.js.map").write_text("{}", encoding="utf-8")
@@ -628,10 +688,132 @@ console.log("STEP9_NODE_OK");
             ver_b1 = (bdir / mapping["_app/immutable/chunks/B1EqPYAs.js"]).read_text(encoding="utf-8")
             self.assertNotIn("sourceMappingURL", ver_b1)
             self.assertNotIn("sourceMappingURL", (vis / "chart.umd.min.js").read_text(encoding="utf-8"))
+            self.assertNotIn("sourceMappingURL", (entry / "start.BDtwWc3v.js").read_text(encoding="utf-8"))
+            self.assertIn("sourceMappingURL=good.js.map", (chunks / "good.js").read_text(encoding="utf-8"))
             self.assertIn("sourceMappingURL=valid.js.map", (vis / "valid.js").read_text(encoding="utf-8"))
 
             av.restore_previous_versioning(bdir)
             self.assertIn("sourceMappingURL=chart.umd.min.js.map", (vis / "chart.umd.min.js").read_text(encoding="utf-8"))
+            self.assertIn("sourceMappingURL=start.BDtwWc3v.js.map", (entry / "start.BDtwWc3v.js").read_text(encoding="utf-8"))
+
+    def test_audio_init_capabilities_feature_flags_by_configured_api(self):
+        orig_modules = dict(sys.modules)
+        cfg_values = {
+            "audio.stt.engine": "openai",
+            "audio.tts.engine": "openai",
+            "audio.stt.openai.api_base_url": "https://api.openai.com/v1",
+            "audio.stt.openai.api_key": "sk-openai",
+            "audio.tts.openai.api_base_url": "http://gateway-test:8000/v1",
+            "audio.tts.openai.api_key": "gw-key",
+            "audio.realtime.provider": "openai",
+            "audio.realtime.openai.api_base_url": "https://api.openai.com/v1",
+            "audio.realtime.openai.api_key": "sk-openai",
+        }
+        probed_urls = []
+
+        class _FakeConfig:
+            @staticmethod
+            async def get(key, default=None):
+                return cfg_values.get(key, default)
+
+        class _CapsResp:
+            def __init__(self, payload):
+                self._payload = payload
+
+            def raise_for_status(self):
+                return None
+
+            async def json(self):
+                return self._payload
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+        class _FakeSession:
+            def get(self, url, headers=None, ssl=None, timeout=None):
+                probed_urls.append(url)
+                return _CapsResp({
+                    "stt_models": ["large-v3-turbo"],
+                    "stt_presets": [{"id": "stt-default"}],
+                    "tts_presets": [{"id": "tts-kokoro"}],
+                    "tts_engines": [{"engine_name": "kokoro", "supported_languages": ["en"]}],
+                    "tts_voices": [{"id": "af_heart", "engine": "kokoro", "language": "en"}],
+                    "features": {"stt_selection": True, "tts_selection": True, "speech_coach": True},
+                })
+
+        class _DummyRouter:
+            def __getattr__(self, _name):
+                return lambda *a, **k: (lambda fn: fn)
+
+        def _stub(name, attrs):
+            mod = types.ModuleType(name)
+            for k, v in attrs.items():
+                setattr(mod, k, v)
+            sys.modules[name] = mod
+
+        _stub("aiofiles", {"open": MagicMock()})
+        _stub("aiohttp", {"ClientTimeout": lambda **kw: kw, "ClientResponseError": Exception})
+        _stub("fastapi", {"APIRouter": lambda: _DummyRouter(), "Body": lambda *a, **k: None, "Depends": lambda *a, **k: None, "File": lambda *a, **k: None, "Form": lambda *a, **k: None, "HTTPException": RuntimeError, "Request": object, "UploadFile": object, "status": types.SimpleNamespace(HTTP_400_BAD_REQUEST=400, HTTP_403_FORBIDDEN=403, HTTP_404_NOT_FOUND=404)})
+        _stub("fastapi.responses", {"FileResponse": MagicMock()})
+        _stub("pydantic", {"BaseModel": object, "Field": lambda *a, **k: None})
+        _stub("open_webui", {})
+        _stub("open_webui.config", {
+            "CACHE_DIR": Path("/tmp"), "DEFAULT_REALTIME_TTS_PROMPT_TEMPLATE": "", "ELEVENLABS_API_BASE_URL": "",
+            "WHISPER_COMPUTE_TYPE": "int8", "WHISPER_LANGUAGE": "", "WHISPER_MODEL_AUTO_UPDATE": False,
+            "WHISPER_MODEL_DIR": Path("/tmp"), "WHISPER_MULTILINGUAL": False, "WHISPER_VAD_FILTER": False,
+        })
+        _stub("open_webui.constants", {"ERROR_MESSAGES": types.SimpleNamespace()})
+        _stub("open_webui.env", {
+            "AIOHTTP_CLIENT_SESSION_SSL": False, "AIOHTTP_CLIENT_TIMEOUT": 30, "AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST": 5,
+            "AIOHTTP_FILE_STREAM_CHUNK_SIZE": 65536, "BYPASS_PYDUB_PREPROCESSING": False, "DEVICE_TYPE": "cpu",
+            "ENABLE_FORWARD_USER_INFO_HEADERS": False, "ENV": "test", "USE_SLIM": True,
+        })
+        _stub("open_webui.events", {"EVENTS": MagicMock(), "publish_event": AsyncMock()})
+        _stub("open_webui.models", {})
+        _stub("open_webui.models.config", {"Config": _FakeConfig})
+        _stub("open_webui.routers", {})
+        _stub("open_webui.routers.audio", {})
+        _stub("open_webui.routers.audio.realtime", {"router": _DummyRouter()})
+        _stub("open_webui.utils", {})
+        _stub("open_webui.utils.auth", {"get_admin_user": lambda: None, "get_verified_user": lambda: None})
+        _stub("open_webui.utils.access_control", {"has_permission": AsyncMock(return_value=True)})
+        _stub("open_webui.utils.headers", {"include_user_info_headers": lambda h, u: h})
+        _stub("open_webui.utils.json_codec", {"JSONCodec": json})
+        _stub("open_webui.utils.misc", {"strict_match_mime_type": lambda *a: True})
+        _stub("open_webui.utils.session_pool", {"get_session": AsyncMock(return_value=_FakeSession())})
+
+        spec = importlib.util.spec_from_file_location("owui_test_audio_caps", PATCHES_V0135 / "audio_init.py")
+        ai_mod = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(ai_mod)
+        finally:
+            for k in list(sys.modules):
+                if k not in orig_modules:
+                    del sys.modules[k]
+            sys.modules.update(orig_modules)
+
+        req = types.SimpleNamespace(headers={})
+        res_split = asyncio.run(ai_mod.get_audio_capabilities(req, None))
+        # STT points at api.openai.com (skipped), TTS points at Gateway (probed!)
+        self.assertEqual(probed_urls, ["http://gateway-test:8000/v1/audio/capabilities"])
+        self.assertTrue(res_split["gateway_supported"])
+        self.assertFalse(res_split["features"]["stt_selection"])
+        self.assertFalse(res_split["features"]["speech_coach"])
+        self.assertTrue(res_split["features"]["tts_selection"])
+        self.assertFalse(res_split["features"]["realtime_stt_selection"])
+
+        # Pure OpenAI config disables all Gateway features without probing api.openai.com
+        probed_urls.clear()
+        cfg_values["audio.tts.openai.api_base_url"] = "https://api.openai.com/v1"
+        res_openai = asyncio.run(ai_mod.get_audio_capabilities(req, None))
+        self.assertEqual(probed_urls, [])
+        self.assertFalse(res_openai["gateway_supported"])
+        self.assertFalse(res_openai["features"]["stt_selection"])
+        self.assertFalse(res_openai["features"]["tts_selection"])
+        self.assertFalse(res_openai["features"]["speech_coach"])
 
 
 if __name__ == "__main__":

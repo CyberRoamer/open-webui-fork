@@ -624,6 +624,7 @@ async def fetch_shared_voice_llm_readiness(
     base_url = gw['base_url']
     if not base_url:
         return {
+            'llm_selection_supported': False,
             'mode': mode,
             'ready': False,
             'loading': False,
@@ -634,6 +635,8 @@ async def fetch_shared_voice_llm_readiness(
             'resident': {'model': None, 'canonical_model': None, 'engine': None, 'is_eligible_text_llm': False},
             'error': {'message': 'Gateway API base URL is not configured.', 'code': 'gateway_unconfigured', 'status_code': 503},
         }
+    if base_url.lower().startswith(('https://api.openai.com', 'http://api.openai.com')):
+        return {'_legacy_gateway': True, 'llm_selection_supported': False, 'mode': mode, 'ready': True, 'eligible_models': []}
     headers: dict[str, str] = {}
     if gw['api_key']:
         headers['Authorization'] = f"Bearer {gw['api_key']}"
@@ -649,10 +652,13 @@ async def fetch_shared_voice_llm_readiness(
     try:
         async with asyncio.timeout(10):
             async with session.get(url, headers=headers, ssl=AIOHTTP_CLIENT_SESSION_SSL) as resp:
+                if resp.status in (404, 405, 501):
+                    return {'_legacy_gateway': True, 'llm_selection_supported': False, 'mode': mode, 'ready': True, 'eligible_models': []}
                 data = await resp.json()
                 if isinstance(data, dict):
-                    if resp.status == 404 or ('status' not in data and 'eligible_models' not in data):
-                        return {'_legacy_gateway': True, 'mode': mode, 'ready': True, 'eligible_models': []}
+                    if 'status' not in data and 'eligible_models' not in data:
+                        return {'_legacy_gateway': True, 'llm_selection_supported': False, 'mode': mode, 'ready': True, 'eligible_models': []}
+                    data.setdefault('llm_selection_supported', True)
                     return data
                 return {
                     'mode': mode,
