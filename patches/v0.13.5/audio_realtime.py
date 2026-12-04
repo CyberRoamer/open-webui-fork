@@ -71,6 +71,8 @@ Treat gestures as your actions and converse naturally without narrating their im
 _STT_LANG_RE = re.compile(r'^[a-z]{2,8}(?:[-_][a-z0-9]{2,8})?$')
 _STT_MODEL_RE = re.compile(r'^[a-zA-Z0-9._-]{1,64}$')
 _VOICE_MODEL_RE = re.compile(r'^[a-zA-Z0-9._:@/-]{1,200}$')
+_TTS_ENGINE_RE = re.compile(r'^[a-zA-Z0-9_-]{1,64}$')
+_TTS_VOICE_RE = re.compile(r'^[a-zA-Z0-9._:@/-]{1,128}$')
 
 _DEFAULT_LOAD_TIMEOUT_S = 45.0
 _DEFAULT_LOAD_POLL_INTERVAL_S = 0.5
@@ -1600,6 +1602,37 @@ async def realtime_call(ws: WebSocket):
             else 'auto'
         )
         tts_enforce = bool(auth.get('tts_enforce')) and tts_language != 'auto'
+        raw_tts_preset = str(auth.get('tts_preset') or '').strip()
+        if not raw_tts_preset or raw_tts_preset.lower() in {'auto', 'default'}:
+            tts_preset = None
+        elif _VOICE_MODEL_RE.fullmatch(raw_tts_preset):
+            tts_preset = raw_tts_preset
+        else:
+            raise ValueError('Invalid TTS preset')
+
+        raw_tts_engine = str(auth.get('tts_engine') or '').strip().lower()
+        if not raw_tts_engine or raw_tts_engine in {'auto', 'default'}:
+            tts_engine = None
+        elif _TTS_ENGINE_RE.fullmatch(raw_tts_engine):
+            tts_engine = raw_tts_engine
+        else:
+            raise ValueError('Invalid TTS engine')
+
+        raw_tts_voice = auth.get('tts_voice')
+        tts_voice_provided = 'tts_voice' in auth and raw_tts_voice is not None
+        tts_voice_override = None
+        tts_voice_auto = False
+        if tts_voice_provided:
+            if not isinstance(raw_tts_voice, str) or any(ch in raw_tts_voice for ch in ('\r', '\n', '\x00')):
+                raise ValueError('Invalid TTS voice')
+            clean_tts_voice = raw_tts_voice.strip()
+            if not clean_tts_voice or clean_tts_voice.lower() in {'auto', 'default'}:
+                tts_voice_auto = True
+            elif _TTS_VOICE_RE.fullmatch(clean_tts_voice):
+                tts_voice_override = clean_tts_voice
+            else:
+                raise ValueError('Invalid TTS voice')
+
         raw_stt_model = str(auth.get('stt_model') or ws.headers.get('x-stt-model') or '').strip()
         stt_model = raw_stt_model if (raw_stt_model and _STT_MODEL_RE.fullmatch(raw_stt_model)) else None
 
@@ -1652,7 +1685,12 @@ async def realtime_call(ws: WebSocket):
             chat_model=selected_chat_model if not agent_model else None,
         )
         voice_model = prepared_model.get('voice_model_id') or requested_selector
-        voice = preliminary_voice or prepared_model.get('default_voice')
+        if tts_voice_override:
+            voice = tts_voice_override
+        elif tts_voice_auto and (tts_preset or tts_engine or not override.voice):
+            voice = 'default'
+        else:
+            voice = preliminary_voice or prepared_model.get('default_voice')
         if not voice_model or not voice:
             raise ValueError('Configure the Realtime model, voice, and transcription model')
 
@@ -1764,6 +1802,8 @@ async def realtime_call(ws: WebSocket):
                         'voice': voice,
                         'language': tts_language,
                         'enforce': tts_enforce,
+                        **({'preset': tts_preset} if tts_preset else {}),
+                        **({'engine': tts_engine} if tts_engine else {}),
                     },
                 },
                 'tools': session_tools,

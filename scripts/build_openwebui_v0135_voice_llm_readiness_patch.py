@@ -43,13 +43,115 @@ VOICE_LLM_HELPER_JS = (
     'if(els.sttModel)els.sttModel.disabled=lk;'
     'if(els.sttCb){els.sttCb.disabled=lk||!els.sttLv}'
     'if(els.sttCbW){const cd=lk||!els.sttLv;els.sttCbW.classList.toggle("opacity-40",cd);els.sttCbW.classList.toggle("cursor-not-allowed",cd)}'
+    'if(els.ttsPresetSel)els.ttsPresetSel.disabled=lk;'
+    'if(els.ttsEngineSel)els.ttsEngineSel.disabled=lk;'
     'if(els.ttsSel)els.ttsSel.disabled=lk;'
+    'if(els.ttsVoiceSel)els.ttsVoiceSel.disabled=lk;'
     'if(els.ttsCb){els.ttsCb.disabled=lk||!els.ttsTl}'
     'if(els.ttsCbW){const cd=lk||!els.ttsTl;els.ttsCbW.classList.toggle("opacity-40",cd);els.ttsCbW.classList.toggle("cursor-not-allowed",cd)}'
     'if(els.syncBtn){els.syncBtn.disabled=lk;els.syncBtn.classList.toggle("opacity-50",lk)}'
     'if(els.sttPill)els.sttPill.classList.toggle("opacity-60",lk);'
     'if(els.ttsPill)els.ttsPill.classList.toggle("opacity-60",lk);'
     'if(els.rtSel)els.rtSel.disabled=Boolean(lk||els.rtBusy)};'
+    'const _nLang=v=>{const s=String(v||"").trim().toLowerCase();return(!s||s==="auto")?"":s};'
+    'window.__owuiNormTtsId=v=>{const s=String(v||"").trim(),lo=s.toLowerCase();return(!s||lo==="auto"||lo==="default")?"":s};'
+    'window.__owuiNormTtsEng=v=>window.__owuiNormTtsId(v).toLowerCase();'
+    'const _langLblMap=(cp,fb)=>{const mp=new Map;'
+    'if(Array.isArray(fb))for(const it of fb){const k=_nLang(Array.isArray(it)?it[0]:it?.code);if(k&&!mp.has(k))mp.set(k,String(Array.isArray(it)?it[1]:it?.label||k))}'
+    'for(const arr of[cp?.stt_languages,cp?.tts_languages]){if(!Array.isArray(arr))continue;for(const it of arr){const k=_nLang(Array.isArray(it)?it[0]:it?.code);if(k)mp.set(k,String(Array.isArray(it)?it[1]:it?.label||k))}}'
+    'return mp};'
+    'window.__owuiFillFilteredSelect=(el,rows,curVal)=>{if(!el)return"";'
+    'const arr=Array.isArray(rows)&&rows.length?rows:[["","Auto"]];'
+    'const sig=arr.map(r=>`${String(r[0]??"")}\\0${String(r[1]??r[0]??"")}`).join("\\n");'
+    'if(el.__owuiOptSig!==sig){el.replaceChildren();for(const[v0,l0]of arr){const op=document.createElement("option");op.value=String(v0??"");op.textContent=String(l0??v0??"");el.appendChild(op)}el.__owuiOptSig=sig}'
+    'const want=String(curVal??"");const ok=arr.some(r=>String(r[0]??"")===want);const tgt=ok?want:String(arr[0]?.[0]??"");'
+    'if(el.value!==tgt)el.value=tgt;return el.value};'
+    'window.__owuiFillModelSelect=(el,capsOrArr,curVal)=>{if(!el)return;'
+    'const isObj=capsOrArr&&!Array.isArray(capsOrArr)&&typeof capsOrArr==="object";'
+    'const presets=isObj&&Array.isArray(capsOrArr.stt_presets)?capsOrArr.stt_presets:[];'
+    'const raw=isObj?(Array.isArray(capsOrArr.stt_models)?capsOrArr.stt_models:[]):(Array.isArray(capsOrArr)?capsOrArr:[]);'
+    'const target=String(curVal||"").trim(),activeId=isObj?String(capsOrArr.active_stt_preset||"").trim():"";'
+    'const known=new Set;for(const it of[...presets,...raw]){const id=typeof it==="string"?it.trim():String(it?.id||"").trim();if(id)known.add(id)}'
+    'const pSig=presets.map(p=>typeof p==="string"?p:String(p?.id||"")+"|"+String(p?.display_name||p?.name||"")).join(",");'
+    'const rSig=raw.map(m=>typeof m==="string"?m:String(m?.id||"")).join(",");'
+    'const extra=(target&&!known.has(target))?target:"";'
+    'const sig=`${activeId}||${pSig}||${rSig}||${extra}`;'
+    'if(el.__owuiOptSig!==sig){const seen=new Set;el.replaceChildren();'
+    'const autoOp=document.createElement("option");autoOp.value="";autoOp.textContent=activeId?`Auto (${activeId})`:"Auto (Active STT Preset)";el.appendChild(autoOp);'
+    'const addGrp=(label,items)=>{const rows=[];for(const it of items){const id=typeof it==="string"?it.trim():String(it?.id||"").trim();if(!id||seen.has(id))continue;seen.add(id);'
+    'const lbl=typeof it==="object"&&(it?.display_name||it?.name)?`${it.display_name||it.name} (${id})`:id;rows.push([id,lbl])}if(!rows.length)return;'
+    'const grp=document.createElement("optgroup");grp.label=label;for(const[val,txt]of rows){const op=document.createElement("option");op.value=val;op.textContent=txt;grp.appendChild(op)}el.appendChild(grp)};'
+    'addGrp("STT Presets",presets);addGrp("Raw Artifacts",raw);'
+    'if(extra){const op=document.createElement("option");op.value=extra;op.textContent=extra;el.appendChild(op)}'
+    'el.__owuiOptSig=sig}if(el.value!==target)el.value=target};'
+    'window.__owuiGetSttLangOptions=(cp,sttModVal,fbArr)=>{'
+    'const lMap=_langLblMap(cp,fbArr);'
+    'if(!cp||typeof cp!=="object"){'
+    'const rows=[["","Auto"]],seen=new Set([""]);'
+    'if(Array.isArray(fbArr))for(const it of fbArr){const k=_nLang(Array.isArray(it)?it[0]:it?.code);if(k&&!seen.has(k)){seen.add(k);rows.push([k,String(Array.isArray(it)?it[1]:it?.label||k)])}}'
+    'return{capsLoaded:!1,supportsAuto:!0,defaultLanguage:"",allowedSet:seen,rows}}'
+    'const sel=String(sttModVal||"").trim()||String(cp.active_stt_preset||"").trim();'
+    'const pList=Array.isArray(cp.stt_presets)?cp.stt_presets:[],mList=Array.isArray(cp.stt_model_options)?cp.stt_model_options:[];'
+    'const item=pList.find(p=>p&&typeof p==="object"&&String(p.id||"").trim()===sel)||mList.find(m=>m&&typeof m==="object"&&String(m.id||"").trim()===sel)||null;'
+    'let enOnly=!1,supAuto=!0,defL="",rawCodes=[];'
+    'if(item){enOnly=Boolean(item.english_only);supAuto=item.supports_auto!==void 0?Boolean(item.supports_auto):!enOnly;'
+    'defL=_nLang(item.default_language||(enOnly?"en":""));'
+    'rawCodes=Array.isArray(item.supported_languages)?item.supported_languages.map(_nLang).filter(Boolean):[]}'
+    'else if(sel){enOnly=sel.toLowerCase().endsWith(".en");supAuto=!enOnly;defL=enOnly?"en":"";rawCodes=enOnly?["en"]:[]}'
+    'if(!rawCodes.length){if(enOnly)rawCodes=[defL||"en"];'
+    'else if(Array.isArray(cp.stt_languages))rawCodes=cp.stt_languages.map(x=>_nLang(Array.isArray(x)?x[0]:x?.code)).filter(Boolean);'
+    'else if(Array.isArray(fbArr))rawCodes=fbArr.map(x=>_nLang(Array.isArray(x)?x[0]:x?.code)).filter(Boolean)}'
+    'const rows=[],seen=new Set;if(supAuto){rows.push(["","Auto"]);seen.add("")}'
+    'for(const c0 of rawCodes){if(!c0||seen.has(c0))continue;seen.add(c0);rows.push([c0,lMap.get(c0)||c0.toUpperCase()])}'
+    'if(!rows.length){rows.push(["en",lMap.get("en")||"English"]);seen.add("en")}'
+    'return{capsLoaded:!0,supportsAuto:supAuto,defaultLanguage:defL,allowedSet:seen,rows}};'
+    'window.__owuiApplySttCascade=(cp,sttModVal,curLang,fbArr)=>{'
+    'const meta=window.__owuiGetSttLangOptions(cp,sttModVal,fbArr),cur=_nLang(curLang);'
+    'if(!meta.capsLoaded)return{...meta,nextLang:cur,coerced:!1};'
+    'let nextLang=cur;if(!meta.allowedSet.has(cur)){'
+    'nextLang=(meta.defaultLanguage&&meta.allowedSet.has(meta.defaultLanguage))?meta.defaultLanguage:(meta.supportsAuto?"":String(meta.rows[0]?.[0]??"en"))}'
+    'return{...meta,nextLang,coerced:nextLang!==cur}};'
+    'window.__owuiGetTtsCascadeMeta=(cp,st,fbArr)=>{'
+    'const reqP=window.__owuiNormTtsId(st?.preset),reqE=window.__owuiNormTtsEng(st?.engine),reqL=_nLang(st?.language),reqV=window.__owuiNormTtsId(st?.voice);'
+    'if(!cp||typeof cp!=="object"){'
+    'const lRows=[["","Auto"]],lSeen=new Set([""]);'
+    'if(Array.isArray(fbArr))for(const it of fbArr){const k=_nLang(Array.isArray(it)?it[0]:it?.code);if(k&&!lSeen.has(k)){lSeen.add(k);lRows.push([k,String(Array.isArray(it)?it[1]:it?.label||k)])}}'
+    'return{capsLoaded:!1,presetRows:[["","Auto"]],engineRows:[["","Auto"]],langRows:lRows,voiceRows:[["","Auto"]],nextPreset:reqP,nextEngine:reqE,nextLang:reqL,nextVoice:reqV,allowedEngineSet:null,allowedLangSet:lSeen,coerced:!1}}'
+    'const lMap=_langLblMap(cp,fbArr);'
+    'const presets=(Array.isArray(cp.tts_presets)?cp.tts_presets:[]).filter(p=>p&&typeof p==="object"&&String(p.id||"").trim());'
+    'const engines=(Array.isArray(cp.tts_engines)?cp.tts_engines:[]).filter(e=>e&&typeof e==="object"&&String(e.engine_name||"").trim());'
+    'const voices=(Array.isArray(cp.tts_voices)?cp.tts_voices:[]).filter(v=>v&&typeof v==="object"&&String(v.id||"").trim()&&String(v.engine||"").trim());'
+    'const actP=String(cp.active_tts_preset||"").trim(),pMap=new Map;'
+    'const presetRows=[["",actP?`Auto (${actP})`:"Auto (Active TTS Preset)"]];'
+    'for(const p of presets){const id=String(p.id).trim();if(!pMap.has(id)){pMap.set(id,p);const dn=String(p.display_name||p.name||id).trim();presetRows.push([id,dn===id?id:`${dn} (${id})`])}}'
+    'const nextPreset=(reqP&&pMap.has(reqP))?reqP:"";'
+    'const effP=pMap.get(nextPreset||actP)||null;'
+    'const pEngs=(Array.isArray(effP?.supported_engines)&&effP.supported_engines.length)?new Set(effP.supported_engines.map(window.__owuiNormTtsEng).filter(Boolean)):null;'
+    'const candEngs=pEngs?engines.filter(e=>pEngs.has(window.__owuiNormTtsEng(e.engine_name))):engines;'
+    'const eMap=new Map;for(const eng of candEngs)eMap.set(window.__owuiNormTtsEng(eng.engine_name),eng);'
+    'const autoELbl=candEngs.length===1?`Auto (${String(candEngs[0].display_name||candEngs[0].engine_name)})`:"Auto";'
+    'const engineRows=[["",autoELbl]];for(const eng of candEngs){const en=window.__owuiNormTtsEng(eng.engine_name);engineRows.push([en,String(eng.display_name||en)])}'
+    'const nextEngine=(reqE&&eMap.has(reqE))?reqE:"";'
+    'const poolEngs=nextEngine?[eMap.get(nextEngine)]:candEngs;'
+    'const unionL=new Set;for(const eng of poolEngs){for(const c0 of(Array.isArray(eng?.supported_languages)?eng.supported_languages:[])){const nl=_nLang(c0);if(nl)unionL.add(nl)}}'
+    'if(!nextEngine&&Array.isArray(effP?.supported_languages)&&effP.supported_languages.length){'
+    'const pSet=new Set(effP.supported_languages.map(_nLang).filter(Boolean));const inter=[...unionL].filter(x=>pSet.has(x));'
+    'if(inter.length){unionL.clear();for(const x of inter)unionL.add(x)}}'
+    'const ordL=[],addedL=new Set;'
+    'if(Array.isArray(cp.tts_languages))for(const it of cp.tts_languages){const k=_nLang(Array.isArray(it)?it[0]:it?.code);if(k&&unionL.has(k)&&!addedL.has(k)){addedL.add(k);ordL.push(k)}}'
+    'for(const k of[...unionL].sort()){if(!addedL.has(k)){addedL.add(k);ordL.push(k)}}'
+    'const langRows=[["","Auto"]];for(const k of ordL)langRows.push([k,lMap.get(k)||k.toUpperCase()]);'
+    'const nextLang=(!reqL||addedL.has(reqL))?reqL:(addedL.has("en")?"en":(ordL[0]||""));'
+    'const poolENames=new Set(poolEngs.map(e=>window.__owuiNormTtsEng(e.engine_name)));'
+    'const filtV=voices.filter(v=>poolENames.has(window.__owuiNormTtsEng(v.engine))&&(!nextLang||_nLang(v.language)===nextLang));'
+    'const multiE=poolEngs.length>1,voiceRows=[["","Auto"]],vSet=new Set;'
+    'for(const v of filtV){const vid=String(v.id).trim();if(!vid||vSet.has(vid))continue;vSet.add(vid);'
+    'const bn=String(v.name||vid).trim(),et=window.__owuiNormTtsEng(v.engine),lt=_nLang(v.language).toUpperCase();'
+    'const ex=[];if(multiE&&et)ex.push(et);if(!nextLang&&lt)ex.push(lt);'
+    'voiceRows.push([vid,ex.length?`${bn} (${ex.join(" \\u00b7 ")})`:bn])}'
+    'const nextVoice=(reqV&&vSet.has(reqV))?reqV:"";'
+    'const coerced=(nextPreset!==reqP)||(nextEngine!==reqE)||(nextLang!==reqL)||(nextVoice!==reqV);'
+    'return{capsLoaded:!0,presetRows,engineRows,langRows,voiceRows,nextPreset,nextEngine,nextLang,nextVoice,allowedEngineSet:new Set(eMap.keys()),allowedLangSet:addedL,coerced}};'
     'window.__owuiSyncVoiceLlmControls=(dom,sn,st)=>{const{selEl,loadBtn,toggleBtn}=dom||{};const cfg=st||{};'
     'const elList=Array.isArray(sn?.eligible_models)?sn.eligible_models:[];'
     'const actId=String(cfg.activeModel??window.__owuiGetActiveEligibleId(sn)??"").trim();'
@@ -197,21 +299,28 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         '<input type="checkbox" data-testid="call-stt-enforce" aria-label="Enforce STT language" class="rounded accent-blue-600 cursor-pointer shrink-0" />'
         '<span class="whitespace-nowrap">Enforce</span></label></div>'
         '<button type="button" data-testid="call-lang-sync" aria-label="Sync STT and TTS language" title="Sync STT & TTS language" class="inline-flex items-center gap-1 shrink-0 whitespace-nowrap rounded-full bg-base-50/90 dark:bg-base-900/90 border border-base-200/70 dark:border-base-800 px-2.5 py-1 text-xs font-medium text-base-700 dark:text-base-200 hover:bg-base-100 dark:hover:bg-base-800 disabled:opacity-50 disabled:cursor-not-allowed transition cursor-pointer">⇄ Sync</button>'
-        '<div data-testid="call-tts-pill" class="inline-flex items-center justify-center gap-1.5 max-w-full rounded-full bg-base-50/90 dark:bg-base-900/90 border border-base-200/70 dark:border-base-800 px-2.5 py-1 text-xs text-base-700 dark:text-base-200">'
+        '<div data-testid="call-tts-pill" class="inline-flex flex-wrap items-center justify-center gap-1.5 max-w-full rounded-2xl bg-base-50/90 dark:bg-base-900/90 border border-base-200/70 dark:border-base-800 px-2.5 py-1 text-xs text-base-700 dark:text-base-200">'
         '<span class="opacity-70 shrink-0 whitespace-nowrap">TTS</span>'
-        '<select aria-label="Text to speech language" data-testid="call-tts-language" style="max-width:min(6rem,26vw);min-width:0;flex-shrink:1" class="bg-transparent text-xs font-medium outline-none cursor-pointer truncate disabled:opacity-50 disabled:cursor-not-allowed"></select>'
+        '<select aria-label="Text to speech preset" data-testid="call-tts-preset" title="TTS preset" style="max-width:min(7.5rem,30vw);min-width:0;flex-shrink:1" class="bg-transparent text-xs font-medium outline-none cursor-pointer truncate disabled:opacity-50 disabled:cursor-not-allowed"></select>'
+        '<select aria-label="Text to speech engine" data-testid="call-tts-engine" title="TTS engine" style="max-width:min(6.5rem,26vw);min-width:0;flex-shrink:1" class="bg-transparent text-xs font-medium outline-none cursor-pointer truncate disabled:opacity-50 disabled:cursor-not-allowed pl-1.5 border-l border-base-200/70 dark:border-base-700/70"></select>'
+        '<select aria-label="Text to speech language" data-testid="call-tts-language" title="TTS language" style="max-width:min(6rem,24vw);min-width:0;flex-shrink:1" class="bg-transparent text-xs font-medium outline-none cursor-pointer truncate disabled:opacity-50 disabled:cursor-not-allowed pl-1.5 border-l border-base-200/70 dark:border-base-700/70"></select>'
+        '<select aria-label="Text to speech voice" data-testid="call-tts-voice" title="TTS voice" style="max-width:min(8.5rem,34vw);min-width:0;flex-shrink:1" class="bg-transparent text-xs font-medium outline-none cursor-pointer truncate disabled:opacity-50 disabled:cursor-not-allowed pl-1.5 border-l border-base-200/70 dark:border-base-700/70"></select>'
         '<label data-testid="call-tts-enforce-wrap" class="inline-flex items-center gap-1 shrink-0 whitespace-nowrap pl-1.5 border-l border-base-200/70 dark:border-base-700/70 text-[11px] select-none cursor-pointer">'
         '<input type="checkbox" data-testid="call-tts-enforce" aria-label="Enforce TTS language" class="rounded accent-blue-600 cursor-pointer shrink-0" />'
         '<span class="whitespace-nowrap">Enforce</span></label></div></div>'
     )
     content = _replace_once(content, old_stt_wrap, new_stt_wrap, "_sttWrap layout + shared LLM pill")
 
-    # 3. G4 signals & explicit Load + Start/Stop lifecycle (no auto-listen / no auto-switch on change)
+    # 3. G4 signals & explicit Load + Start/Stop lifecycle + STT/TTS cascading state
     old_g4_sig = (
         '_ttsLocal=u(_sttNorm(c()?.audio?.tts?.language)),_ttsEnforce=u(Boolean(c()?.audio?.tts?.enforceLanguage)),'
     )
     new_g4_sig = (
-        '_ttsLocal=u(_sttNorm(c()?.audio?.tts?.language)),_ttsEnforce=u(Boolean(c()?.audio?.tts?.enforceLanguage)),'
+        '_ttsPresetLocal=u(window.__owuiNormTtsId(c()?.audio?.tts?.gatewayPreset)),'
+        '_ttsEngineLocal=u(window.__owuiNormTtsEng(c()?.audio?.tts?.gatewayEngine)),'
+        '_ttsLocal=u(_sttNorm(c()?.audio?.tts?.language)),'
+        '_ttsVoiceLocal=u(window.__owuiNormTtsId(c()?.audio?.tts?.gatewayVoice)),'
+        '_ttsEnforce=u(Boolean(c()?.audio?.tts?.enforceLanguage)),'
         '_voiceRunning=u(!1),_llmChecking=u(!0),_llmReady=u(!1),_llmLoading=u(!1),_llmStatusText=u("Checking active model..."),_llmErr=u(""),_llmSel=u(""),_activeLlm=u(""),_llmEpBox={v:0},'
         '_initStdVoice=async()=>{const myEp=++_llmEpBox.v;r(_voiceRunning,!1);r(_llmErr,"");r(_llmChecking,!0);r(_llmLoading,!1);r(_llmStatusText,"Checking active model...");'
         'window.__owuiApplyVoiceLockDom?.(!1);try{await $a()}catch{}'
@@ -255,6 +364,76 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
     )
     content = _replace_once(content, old_g4_sig, new_g4_sig, "G4 explicit Load + Start/Stop lifecycle")
 
+    # 3b. G4 STT model/lang cascade, TTS preset/engine/lang/voice cascade, watchers, and Standard /speech payload
+    old_g4_setters = (
+        '_setSttModel=async v=>{const next=String(v||"").trim();r(_sttModelLocal,next);me()?.setSttModel?.(next);await _persistAudio({stt:{whisperModel:next}})},'
+        '_setSttLang=async v=>{const next=_sttNorm(v);r(_sttLocal,next);me()?.setSttLanguage?.(next||"auto",next?Boolean(e(_sttEnforce)):!1);if(typeof window<"u")window.__owuiSyncCoachLangFromStt?.(next);await _persistAudio({stt:{language:next}})},'
+        '_setSttEnforce=async v0=>{const chk=Boolean(v0);r(_sttEnforce,chk);const sl=_sttNorm(e(_sttLocal));me()?.setSttLanguage?.(sl||"auto",sl?chk:!1);await _persistAudio({stt:{enforceLanguage:chk}})},'
+        '_setTtsLang=async v=>{const next=_sttNorm(v);r(_ttsLocal,next);me()?.setTtsLanguage?.(next||"auto",next?Boolean(e(_ttsEnforce)):!1);await _persistAudio({tts:{language:next}})},'
+        '_setTtsEnforce=async v0=>{const chk=Boolean(v0);r(_ttsEnforce,chk);const tl=_sttNorm(e(_ttsLocal));me()?.setTtsLanguage?.(tl||"auto",tl?chk:!1);await _persistAudio({tts:{enforceLanguage:chk}})},'
+        '_syncSttTtsLang=async()=>{const sL=_sttNorm(e(_sttLocal)),tL=_sttNorm(e(_ttsLocal));if(sL){await _setTtsLang(sL)}else if(tL){await _setSttLang(tL)}},'
+    )
+    new_g4_setters = (
+        '_setSttModel=async v=>{const next=String(v||"").trim();r(_sttModelLocal,next);me()?.setSttModel?.(next);'
+        'const cp=window.__owuiAudioCapsCache,cas=window.__owuiApplySttCascade?.(cp,next,e(_sttLocal),_STT_LANGS);'
+        'if(cas?.coerced){r(_sttLocal,cas.nextLang);me()?.setSttLanguage?.(cas.nextLang||"auto",cas.nextLang?Boolean(e(_sttEnforce)):!1);window.__owuiSyncCoachLangFromStt?.(cas.nextLang);await _persistAudio({stt:{whisperModel:next,language:cas.nextLang}})}'
+        'else{await _persistAudio({stt:{whisperModel:next}})}},'
+        '_setSttLang=async v=>{const next=_sttNorm(v);r(_sttLocal,next);me()?.setSttLanguage?.(next||"auto",next?Boolean(e(_sttEnforce)):!1);if(typeof window<"u")window.__owuiSyncCoachLangFromStt?.(next);await _persistAudio({stt:{language:next}})},'
+        '_setSttEnforce=async v0=>{const chk=Boolean(v0);r(_sttEnforce,chk);const sl=_sttNorm(e(_sttLocal));me()?.setSttLanguage?.(sl||"auto",sl?chk:!1);await _persistAudio({stt:{enforceLanguage:chk}})},'
+        '_updG4Tts=async u0=>{const cp=window.__owuiAudioCapsCache,'
+        'rp=window.__owuiNormTtsId(u0.gatewayPreset!==void 0?u0.gatewayPreset:e(_ttsPresetLocal)),'
+        're0=window.__owuiNormTtsEng(u0.gatewayEngine!==void 0?u0.gatewayEngine:e(_ttsEngineLocal)),'
+        'rl=_sttNorm(u0.language!==void 0?u0.language:e(_ttsLocal)),'
+        'rv=window.__owuiNormTtsId(u0.gatewayVoice!==void 0?u0.gatewayVoice:e(_ttsVoiceLocal));'
+        'const cas=window.__owuiGetTtsCascadeMeta(cp,{preset:rp,engine:re0,language:rl,voice:rv},_TTS_LANGS);'
+        'const fp=cas.capsLoaded?cas.nextPreset:rp,fe0=cas.capsLoaded?cas.nextEngine:re0,fl=cas.capsLoaded?cas.nextLang:rl,fv=cas.capsLoaded?cas.nextVoice:rv;'
+        'r(_ttsPresetLocal,fp);r(_ttsEngineLocal,fe0);r(_ttsLocal,fl);r(_ttsVoiceLocal,fv);'
+        'me()?.setTtsLanguage?.(fl||"auto",fl?Boolean(e(_ttsEnforce)):!1);'
+        'await _persistAudio({tts:{gatewayPreset:fp,gatewayEngine:fe0,language:fl,gatewayVoice:fv}})},'
+        '_setTtsPreset=v=>_updG4Tts({gatewayPreset:v}),'
+        '_setTtsEngine=v=>_updG4Tts({gatewayEngine:v}),'
+        '_setTtsLang=v=>_updG4Tts({language:v}),'
+        '_setTtsVoice=v=>_updG4Tts({gatewayVoice:v}),'
+        '_setTtsEnforce=async v0=>{const chk=Boolean(v0);r(_ttsEnforce,chk);const tl=_sttNorm(e(_ttsLocal));me()?.setTtsLanguage?.(tl||"auto",tl?chk:!1);await _persistAudio({tts:{enforceLanguage:chk}})},'
+        '_syncSttTtsLang=async()=>{const sL=_sttNorm(e(_sttLocal)),tL=_sttNorm(e(_ttsLocal)),cp=window.__owuiAudioCapsCache;'
+        'if(sL){const cas=window.__owuiGetTtsCascadeMeta(cp,{preset:e(_ttsPresetLocal),engine:e(_ttsEngineLocal),language:sL,voice:e(_ttsVoiceLocal)},_TTS_LANGS);'
+        'if(cas.capsLoaded&&cas.nextLang!==sL){Nt.error(`Selected TTS engine/preset does not support language "${sL}"`);return}await _setTtsLang(sL)}'
+        'else if(tL){const sm=window.__owuiApplySttCascade(cp,_effSttModel(cp),tL,_STT_LANGS);'
+        'if(sm.capsLoaded&&sm.nextLang!==tL){Nt.error(`Selected STT model does not support language "${tL}"`);return}await _setSttLang(tL)}},'
+    )
+    content = _replace_once(content, old_g4_setters, new_g4_setters, "G4 STT/TTS cascade setters + Sync guard")
+
+    old_g4_tts_watchers = (
+        'J(()=>c()?.audio?.tts?.language,()=>{r(_ttsLocal,_sttNorm(c()?.audio?.tts?.language))}),'
+        'J(()=>c()?.audio?.tts?.enforceLanguage,()=>{r(_ttsEnforce,Boolean(c()?.audio?.tts?.enforceLanguage))}),'
+    )
+    new_g4_tts_watchers = (
+        'J(()=>c()?.audio?.tts?.gatewayPreset,()=>{r(_ttsPresetLocal,window.__owuiNormTtsId(c()?.audio?.tts?.gatewayPreset))}),'
+        'J(()=>c()?.audio?.tts?.gatewayEngine,()=>{r(_ttsEngineLocal,window.__owuiNormTtsEng(c()?.audio?.tts?.gatewayEngine))}),'
+        'J(()=>c()?.audio?.tts?.language,()=>{r(_ttsLocal,_sttNorm(c()?.audio?.tts?.language))}),'
+        'J(()=>c()?.audio?.tts?.gatewayVoice,()=>{r(_ttsVoiceLocal,window.__owuiNormTtsId(c()?.audio?.tts?.gatewayVoice))}),'
+        'J(()=>c()?.audio?.tts?.enforceLanguage,()=>{r(_ttsEnforce,Boolean(c()?.audio?.tts?.enforceLanguage))}),'
+    )
+    content = _replace_once(content, old_g4_tts_watchers, new_g4_tts_watchers, "G4 TTS gatewayPreset/Engine/Voice watchers")
+
+    old_g4_speech_once = (
+        'const _ttsExp=_sttNorm(e(_ttsLocal)??c()?.audio?.tts?.language),_coachTtsLang=typeof window<"u"?window.__owuiGetCoachTtsLanguage?.():null,_ttsLang=_ttsExp||_coachTtsLang||"",_ttsEnf=Boolean(_ttsExp&&(e(_ttsEnforce)??c()?.audio?.tts?.enforceLanguage));'
+        'const res=await fetch(`${B0}/speech`,{method:"POST",headers:{Authorization:`Bearer ${localStorage.token}`,"Content-Type":"application/json"},body:JSON.stringify({input:text,voice:Te(),...(_ttsLang?{language:_ttsLang}:{}),...(_ttsLang&&_ttsEnf?{enforce_language:!0}:{})}),signal:sig});'
+    )
+    new_g4_speech_once = (
+        'const _ttsExp=_sttNorm(e(_ttsLocal)??c()?.audio?.tts?.language),'
+        '_ttsPreset=window.__owuiNormTtsId(e(_ttsPresetLocal)??c()?.audio?.tts?.gatewayPreset),'
+        '_ttsEng=window.__owuiNormTtsEng(e(_ttsEngineLocal)??c()?.audio?.tts?.gatewayEngine),'
+        '_ttsVoice=window.__owuiNormTtsId(e(_ttsVoiceLocal)??c()?.audio?.tts?.gatewayVoice),'
+        '_coachTtsLang=typeof window<"u"?window.__owuiGetCoachTtsLanguage?.():null,'
+        '_ttsLang=_ttsExp||_coachTtsLang||"",'
+        '_ttsEnf=Boolean(_ttsExp&&(e(_ttsEnforce)??c()?.audio?.tts?.enforceLanguage)),'
+        '_reqVoice=_ttsVoice||((_ttsPreset||_ttsEng||(_ttsLang&&_ttsLang!=="en"))?"auto":Te());'
+        'const res=await fetch(`${B0}/speech`,{method:"POST",headers:{Authorization:`Bearer ${localStorage.token}`,"Content-Type":"application/json"},'
+        'body:JSON.stringify({input:text,voice:_reqVoice,...(_ttsPreset?{model:_ttsPreset}:{}),...(_ttsEng?{engine:_ttsEng}:{}),...(_ttsLang?{language:_ttsLang}:{}),...(_ttsLang&&_ttsEnf?{enforce_language:!0}:{})}),signal:sig});'
+    )
+    content = _replace_once(content, old_g4_speech_once, new_g4_speech_once, "G4 _ttsSynthesizeOnce forwards preset/engine/language/voice")
+
     # 4. Replace initial G4 mic auto-start `lt()` with `_initStdVoice()`, guard Mute & cleanup
     old_g4_ys = 'return lt(),j().addEventListener("chat:start",ye)'
     new_g4_ys = 'return _initStdVoice(),j().addEventListener("chat:start",ye)'
@@ -278,8 +457,8 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
     new_g4_mute_btn = 'wa.disabled=!me()&&!e(_voiceRunning),wa.classList.toggle("opacity-50",Boolean(wa.disabled)),wa.classList.toggle("cursor-not-allowed",Boolean(wa.disabled)),y(wa,"aria-label",qa)},[()=>(e(D),E(),t(()=>e(D)?E().t("Unmute"):E().t("Mute")))]),S("click",wa,nt)'
     content = _replace_once(content, old_g4_mute_btn, new_g4_mute_btn, "G4 disable mute button when stopped")
 
-    # 5. Wire G4 `_sttRender` to `call-llm-model`, `call-llm-load`, `call-voice-toggle`, and lock STT/TTS/Coach when running
-    old_g4_render_head = (
+    # 5. Wire G4 `_sttRender` to `call-llm-model`, `call-llm-load`, `call-voice-toggle`, STT/TTS cascade, and lock STT/TTS/Coach when running
+    old_g4_render_block = (
         'var _sttRender=ot=>{var bt=_sttWrap(),'
         '_sel=bt.querySelector(\'[data-testid="call-stt-language"]\'),'
         '_mSel=bt.querySelector(\'[data-testid="call-stt-model"]\'),'
@@ -289,8 +468,28 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         '_tSel=bt.querySelector(\'[data-testid="call-tts-language"]\'),'
         '_ttsCb=bt.querySelector(\'[data-testid="call-tts-enforce"]\'),'
         '_ttsCbW=bt.querySelector(\'[data-testid="call-tts-enforce-wrap"]\'),'
+        '_capBox=bt.querySelector(\'[data-testid="call-live-captions"]\'),'
+        '_capREl=bt.querySelector(\'[data-testid="call-caption-role"]\'),'
+        '_capTEl=bt.querySelector(\'[data-testid="call-caption-text"]\');'
+        'const _applyG4Caps=cp=>{const lv0=_sttNorm(e(_sttLocal)),tl0=_sttNorm(e(_ttsLocal)),mv0=_effSttModel(cp);'
+        'window.__owuiFillLangSelect(_sel,cp?.stt_languages,lv0,_STT_LANGS);'
+        'window.__owuiFillLangSelect(_tSel,cp?.tts_languages,tl0,_TTS_LANGS);'
+        'window.__owuiFillModelSelect(_mSel,cp,mv0)};'
+        '_applyG4Caps(window.__owuiAudioCapsCache);window.__owuiGetAudioCaps().then(cp=>{cp&&_applyG4Caps(cp)});'
+        '_sel&&S("change",_sel,()=>{_setSttLang(_sel.value)});'
+        '_mSel&&S("change",_mSel,()=>{_setSttModel(_mSel.value)});'
+        '_sttCb&&S("change",_sttCb,()=>{_setSttEnforce(_sttCb.checked)});'
+        '_tSel&&S("change",_tSel,()=>{_setTtsLang(_tSel.value)});'
+        '_ttsCb&&S("change",_ttsCb,()=>{_setTtsEnforce(_ttsCb.checked)});'
+        '_syncBtn&&S("click",_syncBtn,()=>{_syncSttTtsLang()});'
+        'f(()=>{const lv=_sttNorm(e(_sttLocal)),tl=_sttNorm(e(_ttsLocal)),mv=_effSttModel(),se=Boolean(e(_sttEnforce)),te0=Boolean(e(_ttsEnforce)),cr=e(_capRole),ct0=e(_capText);'
+        'if(_sel&&_sel.value!==lv)_sel.value=lv;if(_mSel&&_mSel.value!==mv)_mSel.value=mv;'
+        'if(_sttCb){_sttCb.checked=se;_sttCb.disabled=!lv;_sttCbW&&(_sttCbW.classList.toggle("opacity-40",!lv),_sttCbW.classList.toggle("cursor-not-allowed",!lv))}'
+        'if(_tSel&&_tSel.value!==tl)_tSel.value=tl;'
+        'if(_ttsCb){_ttsCb.checked=te0;_ttsCb.disabled=!tl;_ttsCbW&&(_ttsCbW.classList.toggle("opacity-40",!tl),_ttsCbW.classList.toggle("cursor-not-allowed",!tl))}'
+        'if(_capBox){_capBox.classList.toggle("hidden",!ct0);if(_capREl){'
     )
-    new_g4_render_head = (
+    new_g4_render_block = (
         'var _sttRender=ot=>{var bt=_sttWrap(),'
         '_llmSelEl=bt.querySelector(\'[data-testid="call-llm-model"]\'),'
         '_llmLoadBtn=bt.querySelector(\'[data-testid="call-llm-load"]\'),'
@@ -302,36 +501,50 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         '_sttCb=bt.querySelector(\'[data-testid="call-stt-enforce"]\'),'
         '_sttCbW=bt.querySelector(\'[data-testid="call-stt-enforce-wrap"]\'),'
         '_syncBtn=bt.querySelector(\'[data-testid="call-lang-sync"]\'),'
+        '_tpSel=bt.querySelector(\'[data-testid="call-tts-preset"]\'),'
+        '_teSel=bt.querySelector(\'[data-testid="call-tts-engine"]\'),'
         '_tSel=bt.querySelector(\'[data-testid="call-tts-language"]\'),'
+        '_tvSel=bt.querySelector(\'[data-testid="call-tts-voice"]\'),'
         '_ttsCb=bt.querySelector(\'[data-testid="call-tts-enforce"]\'),'
         '_ttsCbW=bt.querySelector(\'[data-testid="call-tts-enforce-wrap"]\'),'
-    )
-    content = _replace_once(content, old_g4_render_head, new_g4_render_head, "G4 _sttRender controls query")
-
-    old_g4_render_tail = (
-        '_syncBtn&&S("click",_syncBtn,()=>{_syncSttTtsLang()});'
-        'f(()=>{const lv=_sttNorm(e(_sttLocal)),tl=_sttNorm(e(_ttsLocal)),mv=_effSttModel(),se=Boolean(e(_sttEnforce)),te0=Boolean(e(_ttsEnforce)),cr=e(_capRole),ct0=e(_capText);'
-        'if(_sel&&_sel.value!==lv)_sel.value=lv;if(_mSel&&_mSel.value!==mv)_mSel.value=mv;'
-        'if(_sttCb){_sttCb.checked=se;_sttCb.disabled=!lv;_sttCbW&&(_sttCbW.classList.toggle("opacity-40",!lv),_sttCbW.classList.toggle("cursor-not-allowed",!lv))}'
-        'if(_tSel&&_tSel.value!==tl)_tSel.value=tl;'
-        'if(_ttsCb){_ttsCb.checked=te0;_ttsCb.disabled=!tl;_ttsCbW&&(_ttsCbW.classList.toggle("opacity-40",!tl),_ttsCbW.classList.toggle("cursor-not-allowed",!tl))}'
-        'if(_capBox){_capBox.classList.toggle("hidden",!ct0);if(_capREl){'
-    )
-    new_g4_render_tail = (
+        '_capBox=bt.querySelector(\'[data-testid="call-live-captions"]\'),'
+        '_capREl=bt.querySelector(\'[data-testid="call-caption-role"]\'),'
+        '_capTEl=bt.querySelector(\'[data-testid="call-caption-text"]\');'
+        'const _renderG4Opts=(cp,persistCoerce)=>{'
+        'const mv0=_effSttModel(cp),sCas=window.__owuiApplySttCascade(cp,mv0,e(_sttLocal),_STT_LANGS);'
+        'window.__owuiFillModelSelect(_mSel,cp,mv0);'
+        'window.__owuiFillFilteredSelect(_sel,sCas.rows,sCas.nextLang);'
+        'const tCas=window.__owuiGetTtsCascadeMeta(cp,{preset:e(_ttsPresetLocal),engine:e(_ttsEngineLocal),language:e(_ttsLocal),voice:e(_ttsVoiceLocal)},_TTS_LANGS);'
+        'window.__owuiFillFilteredSelect(_tpSel,tCas.presetRows,tCas.nextPreset);'
+        'window.__owuiFillFilteredSelect(_teSel,tCas.engineRows,tCas.nextEngine);'
+        'window.__owuiFillFilteredSelect(_tSel,tCas.langRows,tCas.nextLang);'
+        'window.__owuiFillFilteredSelect(_tvSel,tCas.voiceRows,tCas.nextVoice);'
+        'if(persistCoerce&&cp&&d()&&!e(xe)&&!e(_voiceRunning)){'
+        'if(sCas.coerced){r(_sttLocal,sCas.nextLang);window.__owuiSyncCoachLangFromStt?.(sCas.nextLang);_persistAudio({stt:{language:sCas.nextLang}})}'
+        'if(tCas.coerced){r(_ttsPresetLocal,tCas.nextPreset);r(_ttsEngineLocal,tCas.nextEngine);r(_ttsLocal,tCas.nextLang);r(_ttsVoiceLocal,tCas.nextVoice);'
+        '_persistAudio({tts:{gatewayPreset:tCas.nextPreset,gatewayEngine:tCas.nextEngine,language:tCas.nextLang,gatewayVoice:tCas.nextVoice}})}}};'
+        '_renderG4Opts(window.__owuiAudioCapsCache,!1);window.__owuiGetAudioCaps().then(cp=>{cp&&_renderG4Opts(cp,!0)});'
+        '_sel&&S("change",_sel,()=>{_setSttLang(_sel.value)});'
+        '_mSel&&S("change",_mSel,()=>{_setSttModel(_mSel.value)});'
+        '_sttCb&&S("change",_sttCb,()=>{_setSttEnforce(_sttCb.checked)});'
+        '_tpSel&&S("change",_tpSel,()=>{_setTtsPreset(_tpSel.value)});'
+        '_teSel&&S("change",_teSel,()=>{_setTtsEngine(_teSel.value)});'
+        '_tSel&&S("change",_tSel,()=>{_setTtsLang(_tSel.value)});'
+        '_tvSel&&S("change",_tvSel,()=>{_setTtsVoice(_tvSel.value)});'
+        '_ttsCb&&S("change",_ttsCb,()=>{_setTtsEnforce(_ttsCb.checked)});'
         '_syncBtn&&S("click",_syncBtn,()=>{e(_voiceRunning)||_syncSttTtsLang()});'
         '_llmSelEl&&S("change",_llmSelEl,()=>{if(e(_voiceRunning)||e(_llmLoading)||e(_llmChecking))return;const next=String(_llmSelEl.value||"").trim();r(_llmSel,next);r(_llmErr,"")});'
         '_llmLoadBtn&&S("click",_llmLoadBtn,()=>{_loadStdLlm()});'
         '_voiceToggleBtn&&S("click",_voiceToggleBtn,()=>{_toggleStdVoice()});'
         'const _syncG4Ui=sn=>{window.__owuiSyncVoiceLlmControls({selEl:_llmSelEl,loadBtn:_llmLoadBtn,toggleBtn:_voiceToggleBtn},sn,{selectedModel:e(_llmSel),activeModel:e(_activeLlm),checking:e(_llmChecking),loading:e(_llmLoading),listening:e(_voiceRunning),mode:"standard"})};'
         'window.__owuiOnVoiceLlmSnap(sn=>{_syncG4Ui(sn)});'
-        'f(()=>{const lv=_sttNorm(e(_sttLocal)),tl=_sttNorm(e(_ttsLocal)),mv=_effSttModel(),se=Boolean(e(_sttEnforce)),te0=Boolean(e(_ttsEnforce)),cr=e(_capRole),ct0=e(_capText),lk=Boolean(e(_voiceRunning));'
-        '_syncG4Ui(window.__owuiVoiceLlmSnap);'
-        'if(_sel&&_sel.value!==lv)_sel.value=lv;if(_mSel&&_mSel.value!==mv)_mSel.value=mv;'
-        'if(_sttCb)_sttCb.checked=se;if(_tSel&&_tSel.value!==tl)_tSel.value=tl;if(_ttsCb)_ttsCb.checked=te0;'
-        'window.__owuiApplyVoiceLockDom(lk,{sttPill:_sttPill,ttsPill:_ttsPill,sttSel:_sel,sttModel:_mSel,sttCb:_sttCb,sttCbW:_sttCbW,sttLv:Boolean(lv),ttsSel:_tSel,ttsCb:_ttsCb,ttsCbW:_ttsCbW,ttsTl:Boolean(tl),syncBtn:_syncBtn});'
+        'f(()=>{const lv=_sttNorm(e(_sttLocal)),tl=_sttNorm(e(_ttsLocal)),se=Boolean(e(_sttEnforce)),te0=Boolean(e(_ttsEnforce)),cr=e(_capRole),ct0=e(_capText),lk=Boolean(e(_voiceRunning));'
+        '_syncG4Ui(window.__owuiVoiceLlmSnap);_renderG4Opts(window.__owuiAudioCapsCache,!1);'
+        'if(_sttCb)_sttCb.checked=se;if(_ttsCb)_ttsCb.checked=te0;'
+        'window.__owuiApplyVoiceLockDom(lk,{sttPill:_sttPill,ttsPill:_ttsPill,sttSel:_sel,sttModel:_mSel,sttCb:_sttCb,sttCbW:_sttCbW,sttLv:Boolean(_sel?.value||lv),ttsPresetSel:_tpSel,ttsEngineSel:_teSel,ttsSel:_tSel,ttsVoiceSel:_tvSel,ttsCb:_ttsCb,ttsCbW:_ttsCbW,ttsTl:Boolean(_tSel?.value||tl),syncBtn:_syncBtn});'
         'if(_capBox){_capBox.classList.toggle("hidden",!ct0);if(_capREl){'
     )
-    content = _replace_once(content, old_g4_render_tail, new_g4_render_tail, "G4 _sttRender Load/Start/Stop + section locking")
+    content = _replace_once(content, old_g4_render_block, new_g4_render_block, "G4 _sttRender STT/TTS cascade + Load/Start/Stop + section locking")
 
     # 6. Show truthful status in G4 `sa` & retry Load on error tap when stopped
     old_g4_sa = 'sa=ot=>{var bt=cn();f(jt=>g(bt,jt),[()=>(E(),t(()=>E().t("Listening...")))]),l(ot,bt)}'
@@ -344,7 +557,54 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
     new_g4_ft_click = 'S("click",Ft,()=>{if(!e(_voiceRunning)&&e(_llmErr)){_loadStdLlm();return}e(_voiceRunning)&&e(fe)&&$e()})'
     content = _replace_once(content, old_g4_ft_click, new_g4_ft_click, "G4 Ft click retry Load when stopped")
 
-    # 7. Update t3 status label + Retry + `_rtMW` + `_livePill` + explicit Load & Start/Stop + lock STT/TTS/Voice when running
+    # 7. Update t3 status label + Retry + STT/TTS cascading + `_rtMW` + `_livePill` + explicit Load & Start/Stop + lock STT/TTS/Voice when running
+    old_t3_setters = (
+        '_setRtSttModel=async v0=>{const next=String(v0||"").trim();C()?.setSttModel?.(next);await _persistRt({stt:{whisperModel:next}})},'
+        '_setRtStt=async v0=>{const next=_rtN(v0),enf=Boolean(_rtSt()?.audio?.stt?.enforceLanguage);C()?.setSttLanguage?.(next||"auto",next?enf:!1);if(typeof window<"u")window.__owuiSyncCoachLangFromStt?.(next);await _persistRt({stt:{language:next}})},'
+        '_setRtSttEnf=async chk=>{const sl=_rtN(_rtSt()?.audio?.stt?.language),ev=Boolean(chk);C()?.setSttLanguage?.(sl||"auto",sl?ev:!1);await _persistRt({stt:{enforceLanguage:ev}})},'
+        '_setRtTts=async v0=>{const next=_rtN(v0),enf=Boolean(_rtSt()?.audio?.tts?.enforceLanguage);C()?.setTtsLanguage?.(next||"auto",next?enf:!1);await _persistRt({tts:{language:next}})},'
+        '_setRtTtsEnf=async chk=>{const tl=_rtN(_rtSt()?.audio?.tts?.language),ev=Boolean(chk);C()?.setTtsLanguage?.(tl||"auto",tl?ev:!1);await _persistRt({tts:{enforceLanguage:ev}})},'
+        '_syncRtLangs=async()=>{const sL=_rtN(_rtSt()?.audio?.stt?.language),tL=_rtN(_rtSt()?.audio?.tts?.language);if(sL){await _setRtTts(sL)}else if(tL){await _setRtStt(tL)}};'
+    )
+    new_t3_setters = (
+        '_setRtSttModel=async v0=>{const next=String(v0||"").trim(),au=_rtSt()?.audio||{},cp=window.__owuiAudioCapsCache;'
+        'C()?.setSttModel?.(next);'
+        'const cas=window.__owuiApplySttCascade?.(cp,next,au.stt?.language,_rtL);'
+        'if(cas?.coerced){C()?.setSttLanguage?.(cas.nextLang||"auto",cas.nextLang?Boolean(au.stt?.enforceLanguage):!1);window.__owuiSyncCoachLangFromStt?.(cas.nextLang);await _persistRt({stt:{whisperModel:next,language:cas.nextLang}})}'
+        'else{await _persistRt({stt:{whisperModel:next}})}},'
+        '_setRtStt=async v0=>{const next=_rtN(v0),enf=Boolean(_rtSt()?.audio?.stt?.enforceLanguage);C()?.setSttLanguage?.(next||"auto",next?enf:!1);if(typeof window<"u")window.__owuiSyncCoachLangFromStt?.(next);await _persistRt({stt:{language:next}})},'
+        '_setRtSttEnf=async chk=>{const sl=_rtN(_rtSt()?.audio?.stt?.language),ev=Boolean(chk);C()?.setSttLanguage?.(sl||"auto",sl?ev:!1);await _persistRt({stt:{enforceLanguage:ev}})},'
+        '_updRtTts=async u0=>{const au=_rtSt()?.audio||{},t0=au.tts||{},cp=window.__owuiAudioCapsCache,'
+        'rp=window.__owuiNormTtsId(u0.gatewayPreset!==void 0?u0.gatewayPreset:t0.gatewayPreset),'
+        're0=window.__owuiNormTtsEng(u0.gatewayEngine!==void 0?u0.gatewayEngine:t0.gatewayEngine),'
+        'rl=_rtN(u0.language!==void 0?u0.language:t0.language),'
+        'rv=window.__owuiNormTtsId(u0.gatewayVoice!==void 0?u0.gatewayVoice:t0.gatewayVoice);'
+        'const cas=window.__owuiGetTtsCascadeMeta(cp,{preset:rp,engine:re0,language:rl,voice:rv},_rtL);'
+        'const fp=cas.capsLoaded?cas.nextPreset:rp,fe0=cas.capsLoaded?cas.nextEngine:re0,fl=cas.capsLoaded?cas.nextLang:rl,fv=cas.capsLoaded?cas.nextVoice:rv;'
+        'C()?.setTtsLanguage?.(fl||"auto",fl?Boolean(t0.enforceLanguage):!1);'
+        'await _persistRt({tts:{gatewayPreset:fp,gatewayEngine:fe0,language:fl,gatewayVoice:fv}})},'
+        '_setRtTtsPreset=v0=>_updRtTts({gatewayPreset:v0}),'
+        '_setRtTtsEngine=v0=>_updRtTts({gatewayEngine:v0}),'
+        '_setRtTts=v0=>_updRtTts({language:v0}),'
+        '_setRtTtsVoice=v0=>_updRtTts({gatewayVoice:v0}),'
+        '_setRtTtsEnf=async chk=>{const tl=_rtN(_rtSt()?.audio?.tts?.language),ev=Boolean(chk);C()?.setTtsLanguage?.(tl||"auto",tl?ev:!1);await _persistRt({tts:{enforceLanguage:ev}})},'
+        '_syncRtLangs=async()=>{const au=_rtSt()?.audio||{},t0=au.tts||{},sL=_rtN(au.stt?.language),tL=_rtN(t0.language),cp=window.__owuiAudioCapsCache;'
+        'if(sL){const cas=window.__owuiGetTtsCascadeMeta(cp,{preset:t0.gatewayPreset,engine:t0.gatewayEngine,language:sL,voice:t0.gatewayVoice},_rtL);'
+        'if(cas.capsLoaded&&cas.nextLang!==sL){Nt.error(`Selected TTS engine/preset does not support language "${sL}"`);return}await _setRtTts(sL)}'
+        'else if(tL){const sm=window.__owuiApplySttCascade(cp,_effRtSttModel(cp),tL,_rtL);'
+        'if(sm.capsLoaded&&sm.nextLang!==tL){Nt.error(`Selected STT model does not support language "${tL}"`);return}await _setRtStt(tL)}};'
+    )
+    content = _replace_once(content, old_t3_setters, new_t3_setters, "t3 STT/TTS cascade setters + Sync guard")
+
+    old_t3_tsel = '_tSel=_sttEl.querySelector(\'[data-testid="call-tts-language"]\'),'
+    new_t3_tsel = (
+        '_tpSel=_sttEl.querySelector(\'[data-testid="call-tts-preset"]\'),'
+        '_teSel=_sttEl.querySelector(\'[data-testid="call-tts-engine"]\'),'
+        '_tSel=_sttEl.querySelector(\'[data-testid="call-tts-language"]\'),'
+        '_tvSel=_sttEl.querySelector(\'[data-testid="call-tts-voice"]\'),'
+    )
+    content = _replace_once(content, old_t3_tsel, new_t3_tsel, "t3 TTS preset/engine/lang/voice select queries")
+
     old_t3_status = (
         'br.connecting?d().t("Connecting..."):br.speaking?d().t("Speaking"):br.askUser?.active?"Waiting for your input":br.muted?d().t("Microphone off"):d().t("Listening")'
     )
@@ -358,10 +618,29 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
     content = _replace_once(content, old_t3_retry, new_t3_retry, "t3 Retry delegates to __owuiStartRealtimeVoice")
 
     old_t3_rtmw = (
+        'const _applyRtCaps=cp=>{const au0=_rtSt()?.audio||{},lv0=_rtN(au0.stt?.language),tl0=_rtN(au0.tts?.language),mv0=_effRtSttModel(cp);'
+        'window.__owuiFillLangSelect(_sel,cp?.stt_languages,lv0,_rtL);'
+        'window.__owuiFillLangSelect(_tSel,cp?.tts_languages,tl0,_rtL);'
+        'window.__owuiFillModelSelect(_mSel,cp,mv0)};'
         '_rtMW&&_rtMW.classList.remove("hidden");'
         'const _applyRtModels=cat=>{if(!_rtMSel||!cat)return;'
     )
     new_t3_rtmw = (
+        'const _renderRtOpts=(cp,persistCoerce)=>{'
+        'const au0=_rtSt()?.audio||{},t0=au0.tts||{},mv0=_effRtSttModel(cp);'
+        'const sCas=window.__owuiApplySttCascade(cp,mv0,au0.stt?.language,_rtL);'
+        'window.__owuiFillModelSelect(_mSel,cp,mv0);'
+        'window.__owuiFillFilteredSelect(_sel,sCas.rows,sCas.nextLang);'
+        'const tCas=window.__owuiGetTtsCascadeMeta(cp,{preset:t0.gatewayPreset,engine:t0.gatewayEngine,language:t0.language,voice:t0.gatewayVoice},_rtL);'
+        'window.__owuiFillFilteredSelect(_tpSel,tCas.presetRows,tCas.nextPreset);'
+        'window.__owuiFillFilteredSelect(_teSel,tCas.engineRows,tCas.nextEngine);'
+        'window.__owuiFillFilteredSelect(_tSel,tCas.langRows,tCas.nextLang);'
+        'window.__owuiFillFilteredSelect(_tvSel,tCas.voiceRows,tCas.nextVoice);'
+        'const br0=C(),live0=Boolean(br0?.connected||br0?.connecting||br0?.reconnecting);'
+        'if(persistCoerce&&cp&&!live0){'
+        'if(sCas.coerced){window.__owuiSyncCoachLangFromStt?.(sCas.nextLang);_persistRt({stt:{language:sCas.nextLang}})}'
+        'if(tCas.coerced){_persistRt({tts:{gatewayPreset:tCas.nextPreset,gatewayEngine:tCas.nextEngine,language:tCas.nextLang,gatewayVoice:tCas.nextVoice}})}}};'
+        'const _applyRtCaps=cp=>_renderRtOpts(cp,!0);'
         'window.__owuiSetVisible(_rtMW,!0,"inline-flex");'
         'const _rtLlmSelEl=_sttEl.querySelector(\'[data-testid="call-llm-model"]\'),'
         '_rtLoadBtn=_sttEl.querySelector(\'[data-testid="call-llm-load"]\'),'
@@ -378,7 +657,7 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         '_rtToggleBtn&&S("click",_rtToggleBtn,()=>{const br=C();const liveOn=Boolean(br?.connected||br?.connecting||br?.reconnecting);if(liveOn){window.__owuiStopRealtimeVoice?.()}else{window.__owuiStartRealtimeVoice?.()}});'
         'const _applyRtModels=cat=>{if(!_rtMSel||!cat)return;'
     )
-    content = _replace_once(content, old_t3_rtmw, new_t3_rtmw, "t3 shared Load + Start/Stop wiring")
+    content = _replace_once(content, old_t3_rtmw, new_t3_rtmw, "t3 _applyRtCaps cascade + shared Load + Start/Stop wiring")
 
     old_t3_livepill = (
         'const _livePill=document.createElement("div");_livePill.setAttribute("data-testid","call-live-state");'
@@ -402,6 +681,13 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
     content = _replace_once(content, old_t3_livepill, new_t3_livepill, "t3 _livePill visibility fix")
 
     old_t3_stt_lock = (
+        '_applyRtCaps(window.__owuiAudioCapsCache);window.__owuiGetAudioCaps().then(cp=>{cp&&_applyRtCaps(cp)});'
+        'S("change",_sel,()=>{_setRtStt(_sel.value)});'
+        '_mSel&&S("change",_mSel,()=>{_setRtSttModel(_mSel.value)});'
+        '_sttCb&&S("change",_sttCb,()=>{_setRtSttEnf(_sttCb.checked)});'
+        '_tSel&&S("change",_tSel,()=>{_setRtTts(_tSel.value)});'
+        '_ttsCb&&S("change",_ttsCb,()=>{_setRtTtsEnf(_ttsCb.checked)});'
+        '_syncBtn&&S("click",_syncBtn,()=>{_syncRtLangs()});'
         'J(()=>(h(_rtSt()),h(C())),()=>{const br=C(),au=_rtSt()?.audio||{},lv=_rtN(au.stt?.language),tl=_rtN(au.tts?.language),mv=_effRtSttModel(),se=Boolean(au.stt?.enforceLanguage),te0=Boolean(au.tts?.enforceLanguage),cr=br?.captionRole||"",ct0=String(br?.captionText||"").trim();'
         'if(_sel&&_sel.value!==lv)_sel.value=lv;if(_mSel&&_mSel.value!==mv)_mSel.value=mv;'
         'if(_sttCb){_sttCb.checked=se;_sttCb.disabled=!lv;_sttCbW&&(_sttCbW.classList.toggle("opacity-40",!lv),_sttCbW.classList.toggle("cursor-not-allowed",!lv))}'
@@ -409,13 +695,43 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         'if(_ttsCb){_ttsCb.checked=te0;_ttsCb.disabled=!tl;_ttsCbW&&(_ttsCbW.classList.toggle("opacity-40",!tl),_ttsCbW.classList.toggle("cursor-not-allowed",!tl))}'
     )
     new_t3_stt_lock = (
-        'J(()=>(h(_rtSt()),h(C())),()=>{const br=C(),au=_rtSt()?.audio||{},lv=_rtN(au.stt?.language),tl=_rtN(au.tts?.language),mv=_effRtSttModel(),se=Boolean(au.stt?.enforceLanguage),te0=Boolean(au.tts?.enforceLanguage),cr=br?.captionRole||"",ct0=String(br?.captionText||"").trim(),'
+        '_renderRtOpts(window.__owuiAudioCapsCache,!1);window.__owuiGetAudioCaps().then(cp=>{cp&&_renderRtOpts(cp,!0)});'
+        'S("change",_sel,()=>{_setRtStt(_sel.value)});'
+        '_mSel&&S("change",_mSel,()=>{_setRtSttModel(_mSel.value)});'
+        '_sttCb&&S("change",_sttCb,()=>{_setRtSttEnf(_sttCb.checked)});'
+        '_tpSel&&S("change",_tpSel,()=>{_setRtTtsPreset(_tpSel.value)});'
+        '_teSel&&S("change",_teSel,()=>{_setRtTtsEngine(_teSel.value)});'
+        '_tSel&&S("change",_tSel,()=>{_setRtTts(_tSel.value)});'
+        '_tvSel&&S("change",_tvSel,()=>{_setRtTtsVoice(_tvSel.value)});'
+        '_ttsCb&&S("change",_ttsCb,()=>{_setRtTtsEnf(_ttsCb.checked)});'
+        '_syncBtn&&S("click",_syncBtn,()=>{const br=C();if(br?.connected||br?.connecting||br?.reconnecting)return;_syncRtLangs()});'
+        'J(()=>(h(_rtSt()),h(C())),()=>{const br=C(),au=_rtSt()?.audio||{},lv=_rtN(au.stt?.language),tl=_rtN(au.tts?.language),se=Boolean(au.stt?.enforceLanguage),te0=Boolean(au.tts?.enforceLanguage),cr=br?.captionRole||"",ct0=String(br?.captionText||"").trim(),'
         'lk=Boolean(br?.connected||br?.connecting||br?.reconnecting);'
-        'if(_sel&&_sel.value!==lv)_sel.value=lv;if(_mSel&&_mSel.value!==mv)_mSel.value=mv;'
-        'if(_sttCb)_sttCb.checked=se;if(_tSel&&_tSel.value!==tl)_tSel.value=tl;if(_ttsCb)_ttsCb.checked=te0;'
-        'window.__owuiApplyVoiceLockDom(lk,{sttPill:_rtSttPill,ttsPill:_rtTtsPill,sttSel:_sel,sttModel:_mSel,sttCb:_sttCb,sttCbW:_sttCbW,sttLv:Boolean(lv),ttsSel:_tSel,ttsCb:_ttsCb,ttsCbW:_ttsCbW,ttsTl:Boolean(tl),syncBtn:_syncBtn,rtSel:_rtMSel,rtBusy:Boolean(br?.llmBusy||br?.llmChecking)});'
+        '_renderRtOpts(window.__owuiAudioCapsCache,!1);'
+        'if(_sttCb)_sttCb.checked=se;if(_ttsCb)_ttsCb.checked=te0;'
+        'window.__owuiApplyVoiceLockDom(lk,{sttPill:_rtSttPill,ttsPill:_rtTtsPill,sttSel:_sel,sttModel:_mSel,sttCb:_sttCb,sttCbW:_sttCbW,sttLv:Boolean(_sel?.value||lv),ttsPresetSel:_tpSel,ttsEngineSel:_teSel,ttsSel:_tSel,ttsVoiceSel:_tvSel,ttsCb:_ttsCb,ttsCbW:_ttsCbW,ttsTl:Boolean(_tSel?.value||tl),syncBtn:_syncBtn,rtSel:_rtMSel,rtBusy:Boolean(br?.llmBusy||br?.llmChecking)});'
     )
-    content = _replace_once(content, old_t3_stt_lock, new_t3_stt_lock, "t3 lock STT/TTS/Voice/Coach when running")
+    content = _replace_once(content, old_t3_stt_lock, new_t3_stt_lock, "t3 cascade events + lock STT/TTS/Voice/Coach when running")
+
+    # 8. Forward ttsPreset, ttsEngine, ttsVoice through Chat -> C2 -> WebSocket auth + Chat `Br` update listener
+    old_chat_ctx = 'sttModel:String(c()?.audio?.stt?.whisperModel||"").trim(),voiceModel:c()?.audio?.realtime?.model||E()?.audio?.realtime?.model,'
+    new_chat_ctx = (
+        'sttModel:String(c()?.audio?.stt?.whisperModel||"").trim(),'
+        'ttsPreset:window.__owuiNormTtsId?.(c()?.audio?.tts?.gatewayPreset)||"",'
+        'ttsEngine:window.__owuiNormTtsEng?.(c()?.audio?.tts?.gatewayEngine)||"",'
+        'ttsVoice:window.__owuiNormTtsId?.(c()?.audio?.tts?.gatewayVoice)||"",'
+        'voiceModel:c()?.audio?.realtime?.model||E()?.audio?.realtime?.model,'
+    )
+    content = _replace_once(content, old_chat_ctx, new_chat_ctx, "Chat C2 context forwards ttsPreset/ttsEngine/ttsVoice")
+
+    old_c2_auth = 'tts_language:d.ttsLanguage||"auto",tts_enforce:Boolean(d.ttsEnforce),stt_model:d.sttModel||"",capabilities:["ask_user"],ask_user:!0'
+    new_c2_auth = (
+        'tts_language:d.ttsLanguage||"auto",tts_enforce:Boolean(d.ttsEnforce),stt_model:d.sttModel||"",'
+        '...(d.ttsPreset?{tts_preset:d.ttsPreset}:{}),...(d.ttsEngine?{tts_engine:d.ttsEngine}:{}),'
+        '...(d.ttsVoice||(d.ttsPreset||d.ttsEngine)?{tts_voice:d.ttsVoice||"auto"}:{}),'
+        'capabilities:["ask_user"],ask_user:!0'
+    )
+    content = _replace_once(content, old_c2_auth, new_c2_auth, "C2 auth frame forwards tts_preset/tts_engine/tts_voice")
 
     # 8. Chat `Br` update listener (`owui:voice-select-llm`) next to C2 registration
     old_chat_c2_tail = 'error:_=>Nt.error(_)})),()=>e(_t)?.end()));'

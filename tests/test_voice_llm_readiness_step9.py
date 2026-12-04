@@ -44,7 +44,14 @@ def _load_audio_modules():
             setattr(mod, k, v)
         sys.modules[name] = mod
 
+    class _DummyRtRouter:
+        def __getattr__(self, _name):
+            return lambda *a, **k: (lambda fn: fn)
+
     fake_session = MagicMock()
+    _stub("aiohttp", {"WSMsgType": types.SimpleNamespace(TEXT=1, BINARY=2), "ClientTimeout": lambda **kw: kw, "ClientConnectionResetError": ConnectionError})
+    _stub("fastapi", {"APIRouter": lambda: _DummyRtRouter(), "WebSocket": object, "WebSocketDisconnect": RuntimeError})
+    _stub("pydantic", {"BaseModel": object, "Field": lambda *a, **k: None})
     _stub("open_webui", {})
     _stub("open_webui.config", {"Config": _FakeConfig, "BYPASS_ADMIN_ACCESS_CONTROL": True, "DEFAULT_REALTIME_CALL_PROMPT_TEMPLATE": "default"})
     _stub("open_webui.env", {"AIOHTTP_CLIENT_SESSION_SSL": False, "BYPASS_MODEL_ACCESS_CONTROL": True, "ENABLE_FORWARD_USER_INFO_HEADERS": False})
@@ -71,8 +78,9 @@ def _load_audio_modules():
         spec.loader.exec_module(rt_mod)
     finally:
         for k in list(sys.modules):
-            if k not in orig_modules and k.startswith("open_webui"):
+            if k not in orig_modules:
                 del sys.modules[k]
+        sys.modules.update(orig_modules)
     return rt_mod, fake_session
 
 
@@ -94,6 +102,18 @@ class TestVoiceLLMReadinessStep9(unittest.TestCase):
         self.assertIn("window.__owuiSyncVoiceLlmControls=", b1)
         self.assertIn("window.__owuiApplyVoiceLockDom=", b1)
         self.assertNotIn('!E()?.connected&&!E()?.connecting&&!E()?.error&&G()', b1)
+        self.assertIn('data-testid="call-tts-preset"', b1)
+        self.assertIn('data-testid="call-tts-engine"', b1)
+        self.assertIn('data-testid="call-tts-voice"', b1)
+        self.assertIn('rounded-2xl', b1)
+        self.assertIn('gatewayPreset', b1)
+        self.assertIn('gatewayEngine', b1)
+        self.assertIn('gatewayVoice', b1)
+        self.assertIn('tts_preset', b1)
+        self.assertIn('tts_engine', b1)
+        self.assertIn('tts_voice', b1)
+        # Ensure we do not overwrite Open WebUI's audio.tts.engine ('browser-kokoro' setting)
+        self.assertNotIn('_persistAudio({tts:{engine:', b1)
 
     def test_step9_helper_js_load_start_stop_and_locks_via_node(self):
         node_bin = shutil.which("node")
@@ -259,6 +279,95 @@ assert.equal(pill.classList.s.has("hidden"), false);
 window.__owuiSetVisible(pill, false, "inline-flex");
 assert.equal(pill.style.display, "none");
 assert.equal(pill.classList.s.has("hidden"), true);
+
+// STT & TTS cascade pre-caps-load guardrail (must NOT coerce before caps load)
+const preStt = window.__owuiApplySttCascade(null, "base.en", "fr", [["en", "English"], ["fr", "French"]]);
+assert.equal(preStt.capsLoaded, false);
+assert.equal(preStt.coerced, false);
+assert.equal(preStt.nextLang, "fr");
+
+const preTts = window.__owuiGetTtsCascadeMeta(null, {{ preset: "tts-piper", engine: "kokoro", language: "fr", voice: "af_heart" }}, [["en", "English"], ["fr", "French"]]);
+assert.equal(preTts.capsLoaded, false);
+assert.equal(preTts.coerced, false);
+assert.equal(preTts.nextEngine, "kokoro");
+
+const sampleCaps = {{
+  active_stt_preset: "stt-default",
+  stt_languages: [{{ code: "en", label: "English" }}, {{ code: "fr", label: "French" }}, {{ code: "hi", label: "Hindi" }}],
+  stt_presets: [
+    {{ id: "stt-default", display_name: "Multilingual STT", profile_mode: "auto", supports_auto: true, default_language: "", supported_languages: ["en", "fr", "hi"] }},
+    {{ id: "stt-en", display_name: "English STT", profile_mode: "english_only", english_only: true, supports_auto: false, default_language: "en", supported_languages: ["en"] }}
+  ],
+  stt_model_options: [
+    {{ id: "base.en", display_name: "base.en", english_only: true, supports_auto: false, supported_languages: ["en"] }},
+    {{ id: "large-v3-turbo", display_name: "large-v3-turbo", english_only: false, supports_auto: true, supported_languages: ["en", "fr", "hi"] }}
+  ],
+  active_tts_preset: "tts-multi",
+  tts_languages: [{{ code: "en", label: "English" }}, {{ code: "fr", label: "French" }}, {{ code: "hi", label: "Hindi" }}],
+  tts_presets: [
+    {{ id: "tts-multi", display_name: "Multilingual TTS", engine_strategy: "registry_route", routing_strategy: "auto", default_language: "en", supported_engines: ["piper", "kokoro"], supported_languages: ["en", "fr", "hi"] }},
+    {{ id: "tts-piper", display_name: "Piper Only", engine_strategy: "pinned_engine", routing_strategy: "auto", default_language: "en", supported_engines: ["piper"], supported_languages: ["en", "fr", "hi"] }},
+    {{ id: "tts-kokoro", display_name: "Kokoro HD", engine_strategy: "pinned_engine", routing_strategy: "auto", default_language: "en", supported_engines: ["kokoro"], supported_languages: ["en"] }}
+  ],
+  tts_engines: [
+    {{ engine_name: "piper", display_name: "Piper", operational_status: "ready", voice_count: 2, supported_languages: ["en", "fr", "hi"], supports_auto: true }},
+    {{ engine_name: "kokoro", display_name: "Kokoro", operational_status: "ready", voice_count: 1, supported_languages: ["en"], supports_auto: true }}
+  ],
+  tts_voices: [
+    {{ id: "af_heart", name: "Heart", engine: "kokoro", language: "en", locale: "en-us", gender: "female", quality: "high", is_default_for_language: true }},
+    {{ id: "en_US-lessac-medium", name: "Lessac", engine: "piper", language: "en", locale: "en-us", gender: "female", quality: "medium", is_default_for_language: true }},
+    {{ id: "fr_FR-siwis-medium", name: "Siwis", engine: "piper", language: "fr", locale: "fr-fr", gender: "female", quality: "medium", is_default_for_language: true }}
+  ]
+}};
+
+// STT cascade: .en model drops Auto & coerces 'fr' or '' to 'en'
+const sttEn1 = window.__owuiApplySttCascade(sampleCaps, "base.en", "fr", []);
+assert.equal(sttEn1.capsLoaded, true);
+assert.equal(sttEn1.supportsAuto, false);
+assert.deepEqual(sttEn1.rows, [["en", "English"]]);
+assert.equal(sttEn1.nextLang, "en");
+assert.equal(sttEn1.coerced, true);
+
+const sttEnAuto = window.__owuiApplySttCascade(sampleCaps, "base.en", "", []);
+assert.equal(sttEnAuto.nextLang, "en");
+assert.equal(sttEnAuto.coerced, true);
+
+const sttMulti = window.__owuiApplySttCascade(sampleCaps, "large-v3-turbo", "fr", []);
+assert.equal(sttMulti.supportsAuto, true);
+assert.equal(sttMulti.rows[0][0], "");
+assert.equal(sttMulti.nextLang, "fr");
+assert.equal(sttMulti.coerced, false);
+
+// TTS cascade: Kokoro filters languages to ['en'] & voices to Heart, coercing incompatible 'fr' -> 'en'
+const ttsK = window.__owuiGetTtsCascadeMeta(sampleCaps, {{ preset: "", engine: "kokoro", language: "fr", voice: "fr_FR-siwis-medium" }}, []);
+assert.equal(ttsK.capsLoaded, true);
+assert.equal(ttsK.nextEngine, "kokoro");
+assert.equal(ttsK.nextLang, "en");
+assert.equal(ttsK.nextVoice, "");
+assert.equal(ttsK.coerced, true);
+assert.deepEqual(ttsK.langRows, [["", "Auto"], ["en", "English"]]);
+assert.deepEqual(ttsK.voiceRows.map(r => r[0]), ["", "af_heart"]);
+
+// Switching from Kokoro voice to pinned Piper preset coerces engine & voice cleanly
+const ttsP = window.__owuiGetTtsCascadeMeta(sampleCaps, {{ preset: "tts-piper", engine: "kokoro", language: "en", voice: "af_heart" }}, []);
+assert.equal(ttsP.nextPreset, "tts-piper");
+assert.equal(ttsP.nextEngine, "");
+assert.equal(ttsP.nextLang, "en");
+assert.equal(ttsP.nextVoice, "");
+assert.equal(ttsP.coerced, true);
+assert.deepEqual(ttsP.voiceRows.map(r => r[0]), ["", "en_US-lessac-medium"]);
+
+// Voice lock disables preset/engine/voice selects too
+const ttsPresetSel = makeNode("select"), ttsEngineSel = makeNode("select"), ttsVoiceSel = makeNode("select");
+window.__owuiApplyVoiceLockDom(true, {{ ...lockEls, ttsPresetSel, ttsEngineSel, ttsVoiceSel }});
+assert.equal(ttsPresetSel.disabled, true);
+assert.equal(ttsEngineSel.disabled, true);
+assert.equal(ttsVoiceSel.disabled, true);
+window.__owuiApplyVoiceLockDom(false, {{ ...lockEls, ttsPresetSel, ttsEngineSel, ttsVoiceSel }});
+assert.equal(ttsPresetSel.disabled, false);
+assert.equal(ttsEngineSel.disabled, false);
+assert.equal(ttsVoiceSel.disabled, false);
+
 console.log("STEP9_NODE_OK");
 """
         proc = subprocess.run([node_bin, "--input-type=module", "-e", script], capture_output=True, text=True)
@@ -329,6 +438,153 @@ console.log("STEP9_NODE_OK");
             self.assertEqual(states[-1], "model_ready")
 
         asyncio.run(_run())
+
+    def test_audio_init_tts_openai_preserves_explicit_model_and_engine(self):
+        orig_modules = dict(sys.modules)
+        captured_posts = []
+
+        class _FakeConfig:
+            @staticmethod
+            async def get(key):
+                return {
+                    "audio.tts.model": "admin-default-tts",
+                    "audio.tts.voice": "admin-default-voice",
+                    "audio.tts.openai.params": {},
+                    "audio.tts.openai.api_key": "gw-key",
+                    "audio.tts.openai.api_base_url": "http://gateway-mock:8000/v1",
+                }.get(key)
+
+        class _FakeResp:
+            status = 200
+            headers = {"Content-Type": "audio/wav"}
+
+            def raise_for_status(self):
+                return None
+
+            async def read(self):
+                return b"RIFF0000WAVE"
+
+        class _FakeSession:
+            async def post(self, url, json=None, headers=None, ssl=None):
+                captured_posts.append((url, json, headers))
+                return _FakeResp()
+
+        class _FakeAioFile:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def write(self, data):
+                return None
+
+        class _DummyRouter:
+            def __getattr__(self, _name):
+                return lambda *a, **k: (lambda fn: fn)
+
+            def include_router(self, *a, **k):
+                return None
+
+        def _stub(name, attrs):
+            mod = types.ModuleType(name)
+            for k, v in attrs.items():
+                setattr(mod, k, v)
+            sys.modules[name] = mod
+
+        _stub("aiofiles", {"open": lambda *a, **k: _FakeAioFile()})
+        _stub("aiohttp", {"ClientTimeout": lambda **kw: kw})
+        _stub("fastapi", {
+            "APIRouter": lambda: _DummyRouter(),
+            "Body": lambda *a, **k: None,
+            "Depends": lambda *a, **k: None,
+            "File": lambda *a, **k: None,
+            "Form": lambda *a, **k: None,
+            "HTTPException": lambda code, msg="": RuntimeError(f"{code}: {msg}"),
+            "Request": object,
+            "UploadFile": object,
+            "status": types.SimpleNamespace(HTTP_400_BAD_REQUEST=400, HTTP_500_INTERNAL_SERVER_ERROR=500),
+        })
+        _stub("fastapi.responses", {"FileResponse": lambda p, **kw: {"path": p, **kw}})
+        _stub("pydantic", {"BaseModel": object, "Field": lambda *a, **k: None})
+        _stub("open_webui", {})
+        _stub("open_webui.config", {
+            "CACHE_DIR": Path("/tmp"),
+            "DEFAULT_REALTIME_TTS_PROMPT_TEMPLATE": "",
+            "ELEVENLABS_API_BASE_URL": "",
+            "WHISPER_COMPUTE_TYPE": "int8",
+            "WHISPER_LANGUAGE": "",
+            "WHISPER_MODEL_AUTO_UPDATE": False,
+            "WHISPER_MODEL_DIR": Path("/tmp"),
+            "WHISPER_MULTILINGUAL": True,
+            "WHISPER_VAD_FILTER": False,
+        })
+        _stub("open_webui.constants", {"ERROR_MESSAGES": types.SimpleNamespace()})
+        _stub("open_webui.env", {
+            "AIOHTTP_CLIENT_SESSION_SSL": False,
+            "AIOHTTP_CLIENT_TIMEOUT": 30,
+            "AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST": 5,
+            "AIOHTTP_FILE_STREAM_CHUNK_SIZE": 65536,
+            "BYPASS_PYDUB_PREPROCESSING": False,
+            "DEVICE_TYPE": "cpu",
+            "ENABLE_FORWARD_USER_INFO_HEADERS": False,
+            "ENV": "test",
+            "USE_SLIM": True,
+        })
+        _stub("open_webui.events", {"EVENTS": MagicMock(), "publish_event": AsyncMock()})
+        _stub("open_webui.models", {})
+        _stub("open_webui.models.config", {"Config": _FakeConfig})
+        _stub("open_webui.routers", {})
+        _stub("open_webui.routers.audio", {})
+        _stub("open_webui.routers.audio.realtime", {"router": _DummyRouter(), "fetch_gateway_audio_capabilities": AsyncMock(return_value={})})
+        _stub("open_webui.utils", {})
+        _stub("open_webui.utils.auth", {"get_admin_user": lambda: None, "get_verified_user": lambda: None})
+        _stub("open_webui.utils.access_control", {"has_permission": AsyncMock(return_value=True)})
+        _stub("open_webui.utils.headers", {"include_user_info_headers": lambda h, u: h})
+        _stub("open_webui.utils.json_codec", {"JSONCodec": json})
+        _stub("open_webui.utils.misc", {"strict_match_mime_type": lambda *a: True})
+        _stub("open_webui.utils.session_pool", {"get_session": AsyncMock(return_value=_FakeSession())})
+
+        spec = importlib.util.spec_from_file_location("owui_test_audio_init", PATCHES_V0135 / "audio_init.py")
+        ai_mod = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(ai_mod)
+        finally:
+            for k in list(sys.modules):
+                if k not in orig_modules:
+                    del sys.modules[k]
+            sys.modules.update(orig_modules)
+
+        req_explicit = types.SimpleNamespace(headers={})
+
+        async def _run():
+            # 1) Explicit model + engine + voice preserved
+            p1 = {"input": "hello", "model": "tts-kokoro", "engine": "kokoro", "voice": "af_heart", "language": "en"}
+            await ai_mod._tts_openai(req_explicit, dict(p1), Path("/tmp/t1.wav"), Path("/tmp/t1.json"), None)
+            # 2) Blank/missing model falls back to admin config AUDIO_TTS_MODEL
+            p2 = {"input": "hello", "model": "  ", "engine": "piper", "voice": "auto"}
+            await ai_mod._tts_openai(req_explicit, dict(p2), Path("/tmp/t2.wav"), Path("/tmp/t2.json"), None)
+
+        asyncio.run(_run())
+        self.assertEqual(len(captured_posts), 2)
+        self.assertEqual(captured_posts[0][1]["model"], "tts-kokoro")
+        self.assertEqual(captured_posts[0][1]["engine"], "kokoro")
+        self.assertEqual(captured_posts[0][1]["voice"], "af_heart")
+        self.assertEqual(captured_posts[1][1]["model"], "admin-default-tts")
+        self.assertEqual(captured_posts[1][1]["engine"], "piper")
+
+    def test_audio_realtime_validates_tts_preset_engine_and_voice_regex(self):
+        rt_mod, _ = _load_audio_modules()
+        self.assertIsNotNone(rt_mod._TTS_ENGINE_RE.fullmatch("kokoro"))
+        self.assertIsNotNone(rt_mod._TTS_ENGINE_RE.fullmatch("sherpa_onnx"))
+        self.assertIsNone(rt_mod._TTS_ENGINE_RE.fullmatch("bad engine!"))
+        self.assertIsNotNone(rt_mod._TTS_VOICE_RE.fullmatch("en_US-lessac-medium"))
+        self.assertIsNotNone(rt_mod._TTS_VOICE_RE.fullmatch("af_heart"))
+        self.assertIsNone(rt_mod._TTS_VOICE_RE.fullmatch("bad voice\n"))
+        rt_src = (PATCHES_V0135 / "audio_realtime.py").read_text(encoding="utf-8")
+        self.assertIn("elif tts_voice_auto and (tts_preset or tts_engine or not override.voice):", rt_src)
+        self.assertIn("**({'preset': tts_preset} if tts_preset else {}),", rt_src)
+        self.assertIn("**({'engine': tts_engine} if tts_engine else {}),", rt_src)
 
 
 if __name__ == "__main__":

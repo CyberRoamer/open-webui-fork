@@ -456,7 +456,11 @@ async def _write_tts_cache(
 
 async def _tts_openai(request, payload, file_path, file_body_path, user):
     """Generate speech via an OpenAI-compatible TTS endpoint."""
-    payload['model'] = await Config.get('audio.tts.model')
+    raw_model = payload.get('model')
+    if not isinstance(raw_model, str) or not raw_model.strip():
+        payload['model'] = await Config.get('audio.tts.model')
+    else:
+        payload['model'] = raw_model.strip()
     if not payload.get('voice'):
         payload['voice'] = await Config.get('audio.tts.voice')
     payload = {**payload, **(await Config.get('audio.tts.openai.params') or {})}
