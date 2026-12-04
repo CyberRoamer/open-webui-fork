@@ -84,7 +84,7 @@ class TestVoiceLLMReadinessStep9(unittest.TestCase):
         self.assertNotIn('_livePill.className="hidden inline-flex', b1)
         self.assertIn('data-testid="call-llm-model"', b1)
         self.assertIn('data-testid="call-llm-status"', b1)
-        self.assertIn('data-testid="call-stt-model" title="Whisper STT model" class="bg-transparent text-xs font-medium outline-none cursor-pointer max-w-[7.5rem]', b1)
+        self.assertIn('data-testid="call-stt-model" title="Whisper STT model" style="max-width:min(6.75rem,28vw);min-width:0;flex-shrink:1"', b1)
         self.assertIn('<span class="opacity-70 shrink-0 whitespace-nowrap">STT</span>', b1)
         self.assertIn('<span class="whitespace-nowrap">Enforce</span>', b1)
         self.assertIn("window.__owuiSetVisible=", b1)
