@@ -83,26 +83,46 @@ class TestVoiceLLMReadinessStep9(unittest.TestCase):
         self.assertNotIn('data-testid="call-rt-model-wrap" class="hidden inline-flex', b1)
         self.assertNotIn('_livePill.className="hidden inline-flex', b1)
         self.assertIn('data-testid="call-llm-model"', b1)
-        self.assertIn('data-testid="call-llm-status"', b1)
+        self.assertIn('data-testid="call-llm-load"', b1)
+        self.assertIn('data-testid="call-voice-toggle"', b1)
+        self.assertIn('data-testid="call-stt-pill"', b1)
+        self.assertIn('data-testid="call-tts-pill"', b1)
         self.assertIn('data-testid="call-stt-model" title="Whisper STT model" style="max-width:min(6.75rem,28vw);min-width:0;flex-shrink:1"', b1)
         self.assertIn('<span class="opacity-70 shrink-0 whitespace-nowrap">STT</span>', b1)
         self.assertIn('<span class="whitespace-nowrap">Enforce</span>', b1)
         self.assertIn("window.__owuiSetVisible=", b1)
+        self.assertIn("window.__owuiSyncVoiceLlmControls=", b1)
+        self.assertIn("window.__owuiApplyVoiceLockDom=", b1)
+        self.assertNotIn('!E()?.connected&&!E()?.connecting&&!E()?.error&&G()', b1)
 
-    def test_step9_helper_js_preselects_active_prepares_and_polls_via_node(self):
+    def test_step9_helper_js_load_start_stop_and_locks_via_node(self):
         node_bin = shutil.which("node")
         self.assertIsNotNone(node_bin)
         script = f"""
 import assert from "node:assert/strict";
 globalThis.window = globalThis;
 globalThis.localStorage = {{ token: "tok" }};
+const makeEl = (tag) => ({{
+  tag, value: "", textContent: "", disabled: false, options: [], children: [],
+  _cls: new Set(),
+  classList: {{
+    toggle(c, f) {{ if (f === undefined) {{ if (this._host._cls.has(c)) this._host._cls.delete(c); else this._host._cls.add(c); }} else if (f) this._host._cls.add(c); else this._host._cls.delete(c); }},
+    has(c) {{ return this._host._cls.has(c); }}
+  }},
+  style: {{}},
+  appendChild(ch) {{ this.children.push(ch); this.options.push(ch); }},
+  replaceChildren() {{ this.children = []; this.options = []; }}
+}});
+const makeNode = (tag) => {{ const n = makeEl(tag); n.classList._host = n; return n; }};
+const coachBtns = [makeNode("button"), makeNode("button")];
+const scBox = {{
+  querySelectorAll() {{ return coachBtns; }}
+}};
+let scRerenderCount = 0;
+window.__renderSpeechCoachLivePill = function() {{ scRerenderCount++; }};
 globalThis.document = {{
-  createElement: (tag) => ({{
-    tag, value: "", textContent: "", disabled: false, options: [], children: [],
-    classList: {{ toggle() {{}} }}, style: {{}},
-    appendChild(ch) {{ this.children.push(ch); this.options.push(ch); }},
-    replaceChildren() {{ this.children = []; this.options = []; }}
-  }})
+  createElement: makeNode,
+  getElementById(id) {{ return id === "speech-coach-live-container" ? scBox : null; }}
 }};
 let pollCount = 0;
 let prepCalls = 0;
@@ -157,12 +177,72 @@ globalThis.fetch = async (url, opts) => {{
   throw new Error("Unexpected fetch: " + u);
 }};
 {s9.VOICE_LLM_HELPER_JS}
-const sel = document.createElement("select");
-const s1 = await window.__owuiCheckVoiceLlm("", "standard");
-const picked1 = window.__owuiFillVoiceLlmSelect(sel, s1, "");
-assert.equal(picked1, "model-a");
-assert.match(sel.options[0].textContent, /Active \\/ Ready/);
+const sel = makeNode("select");
+const loadBtn = makeNode("button");
+const toggleBtn = makeNode("button");
+const sttPill = makeNode("div"), ttsPill = makeNode("div");
+const sttSel = makeNode("select"), sttModel = makeNode("select"), sttCb = makeNode("input"), sttCbW = makeNode("label");
+const ttsSel = makeNode("select"), ttsCb = makeNode("input"), ttsCbW = makeNode("label"), syncBtn = makeNode("button");
+const lockEls = {{ sttPill, ttsPill, sttSel, sttModel, sttCb, sttCbW, sttLv: true, ttsSel, ttsCb, ttsCbW, ttsTl: true, syncBtn }};
 
+const s1 = await window.__owuiCheckVoiceLlm("", "standard");
+window.__owuiSyncVoiceLlmControls({{ selEl: sel, loadBtn, toggleBtn }}, s1, {{ selectedModel: "model-a", activeModel: "model-a", listening: false, mode: "standard" }});
+assert.equal(sel.value, "model-a");
+assert.equal(sel.disabled, false);
+assert.equal(loadBtn.textContent, "Ready");
+assert.equal(loadBtn.disabled, true);
+assert.equal(toggleBtn.textContent, "Start");
+assert.equal(toggleBtn.disabled, false);
+
+// Selecting another model enables Load without triggering prepare; Start stays enabled because model-a is active
+window.__owuiSyncVoiceLlmControls({{ selEl: sel, loadBtn, toggleBtn }}, s1, {{ selectedModel: "model-b", activeModel: "model-a", listening: false, mode: "standard" }});
+assert.equal(sel.value, "model-b");
+assert.equal(loadBtn.textContent, "Load");
+assert.equal(loadBtn.disabled, false);
+assert.equal(toggleBtn.textContent, "Start");
+assert.equal(toggleBtn.disabled, false);
+assert.equal(prepCalls, 0);
+
+// No active loaded eligible model disables Start button even if a model is selected
+const sNoActive = {{ ready: false, status: "load_required", active_model: null, eligible_models: s1.eligible_models }};
+window.__owuiSyncVoiceLlmControls({{ selEl: sel, loadBtn, toggleBtn }}, sNoActive, {{ selectedModel: "model-b", activeModel: "", listening: false, mode: "standard" }});
+assert.equal(loadBtn.textContent, "Load");
+assert.equal(loadBtn.disabled, false);
+assert.equal(toggleBtn.textContent, "Start");
+assert.equal(toggleBtn.disabled, true);
+
+// When started with active model: snaps back to model-a, Load shows Ready & disabled, Start shows Stop, STT/TTS/Coach lock
+window.__owuiSyncVoiceLlmControls({{ selEl: sel, loadBtn, toggleBtn }}, s1, {{ selectedModel: "model-a", activeModel: "model-a", listening: true, mode: "standard" }});
+window.__owuiApplyVoiceLockDom(true, lockEls);
+assert.equal(sel.disabled, true);
+assert.equal(loadBtn.textContent, "Ready");
+assert.equal(loadBtn.disabled, true);
+assert.equal(toggleBtn.textContent, "Stop");
+assert.equal(toggleBtn.disabled, false);
+assert.equal(sttSel.disabled, true);
+assert.equal(sttModel.disabled, true);
+assert.equal(sttCb.disabled, true);
+assert.equal(ttsSel.disabled, true);
+assert.equal(ttsCb.disabled, true);
+assert.equal(syncBtn.disabled, true);
+assert.equal(coachBtns[0].disabled, true);
+
+// Coach re-render while locked preserves locked state via wrapper hook
+window.__renderSpeechCoachLivePill();
+assert.equal(scRerenderCount, 1);
+assert.equal(coachBtns[1].disabled, true);
+
+// Stop re-enables controls
+window.__owuiSyncVoiceLlmControls({{ selEl: sel, loadBtn, toggleBtn }}, s1, {{ selectedModel: "model-a", activeModel: "model-a", listening: false, mode: "standard" }});
+window.__owuiApplyVoiceLockDom(false, lockEls);
+assert.equal(sel.disabled, false);
+assert.equal(toggleBtn.textContent, "Start");
+assert.equal(sttSel.disabled, false);
+assert.equal(ttsCb.disabled, false);
+assert.equal(syncBtn.disabled, false);
+assert.equal(coachBtns[0].disabled, false);
+
+// Explicit Load of model-b prepares and polls until ready
 const states = [];
 const res = await window.__owuiEnsureVoiceLlmReady("realtime", "model-b", (sn) => states.push(sn.status), () => false, {{ pollMs: 110 }});
 assert.equal(prepCalls, 1);
