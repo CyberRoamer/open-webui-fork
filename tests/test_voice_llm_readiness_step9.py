@@ -448,6 +448,84 @@ console.log("STEP9_NODE_OK");
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
         self.assertIn("STEP9_NODE_OK", proc.stdout)
 
+    def test_speech_coach_follows_stt_and_detected_language_without_click_cycling(self):
+        import build_openwebui_v0135_speech_coach_v2_patch as sc2  # noqa: E402
+
+        sc2_src = (SCRIPTS_DIR / "build_openwebui_v0135_speech_coach_v2_patch.py").read_text(encoding="utf-8")
+        self.assertNotIn("langBtn.onclick", sc2_src)
+        self.assertIn('<span id="speech-coach-lang-btn"', sc2_src)
+        rt_js = sc2.SPEECH_COACH_V2_RUNTIME_JS
+        rt_js = rt_js[:rt_js.rindex("    setInterval(() => {")] + "\n}"
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node binary required")
+        script = f"""
+import assert from "node:assert/strict";
+const ls = new Map([["speech_coach_enabled", "true"], ["speech_coach_mode", "interactive"]]);
+globalThis.localStorage = {{
+  token: "tok",
+  getItem: k => ls.has(k) ? ls.get(k) : null,
+  setItem: (k, v) => ls.set(k, String(v))
+}};
+const sttSelect = {{ value: "fr", options: [{{ value: "", textContent: "Auto" }}, {{ value: "fr", textContent: "French" }}, {{ value: "hi", textContent: "Hindi" }}] }};
+const container = {{ innerHTML: "", className: "", id: "speech-coach-live-container" }};
+const langEl = {{ id: "speech-coach-lang-btn", onclick: null }};
+const feedbackBox = {{ className: "", innerHTML: "" }};
+const toggleBtn = {{ onclick: null }};
+const domMap = new Map([
+  ["speech-coach-live-container", container],
+  ["speech-coach-lang-btn", langEl],
+  ["speech-coach-feedback-box", feedbackBox],
+  ["speech-coach-toggle-btn", toggleBtn],
+]);
+globalThis.document = {{
+  querySelector: sel => sel === '[data-testid="call-stt-language"]' ? sttSelect : null,
+  getElementById: id => domMap.get(id) || null
+}};
+globalThis.window = globalThis;
+const postedForms = [];
+globalThis.FormData = class {{ constructor() {{ this.fields = {{}}; }} append(k, v) {{ this.fields[k] = v; }} }};
+globalThis.fetch = async (url, opts) => {{
+  postedForms.push(opts.body.fields);
+  return {{ ok: true, async json() {{ return {{ text: "namaste" }}; }} }};
+}};
+{rt_js}
+
+// 1) Fixed STT language 'fr' -> displays Français, uses 'fr', badge has no click handler
+window.__owuiSyncCoachLangFromStt("fr");
+window.__renderSpeechCoachLivePill();
+assert.ok(container.innerHTML.includes("Français"));
+assert.equal(langEl.onclick, null);
+assert.equal(window.__owuiGetCoachTtsLanguage(), "fr");
+
+// 2) Switch STT to Auto -> clears previous fixed/detected language, shows Auto, omits forced language/target_language
+sttSelect.value = "";
+window.__owuiSyncCoachLangFromStt("");
+window.__renderSpeechCoachLivePill();
+assert.ok(container.innerHTML.includes(">Auto<"));
+assert.equal(window.__owuiGetCoachTtsLanguage(), null);
+await window.__owuiTranscribeCoach("tok", "blob", "", false, "");
+assert.equal("language" in postedForms[0], false);
+assert.equal("target_language" in postedForms[0], false);
+
+// 3) Spoken turn while STT=Auto detects 'hi' -> updates to 'Auto · हिन्दी' and preserves across idempotent Auto re-syncs
+window.__owuiFormatCoachPrompt({{
+  text: "नमस्ते",
+  language: "hi",
+  speech_analysis: {{ language: {{ detected: "hi", effective: "hi" }}, metrics: {{ speech_rate_wpm: 110, pause_count: 0, filler_words: [] }}, fluency: {{ rating: "good" }} }}
+}});
+assert.ok(container.innerHTML.includes("Auto · हिन्दी"));
+assert.equal(window.__owuiGetCoachTtsLanguage(), "hi");
+assert.equal(window.__owuiConsumeCoachConfig().target_language, "hi");
+window.__owuiSyncCoachLangFromStt("");
+assert.equal(window.__speech_coach_detected_lang, "hi");
+
+console.log("COACH_LANG_NODE_OK");
+"""
+        proc = subprocess.run([node_bin, "--input-type=module", "-e", script], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertIn("COACH_LANG_NODE_OK", proc.stdout)
+
     def test_audio_realtime_shared_llm_readiness_enforced(self):
         rt_mod, fake_session = _load_audio_modules()
         polls = {"n": 0}

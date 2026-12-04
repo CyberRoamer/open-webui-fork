@@ -314,6 +314,10 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
     };
 
     const _scLangBase = (lang) => String(lang || "en").trim().toLowerCase().split("-")[0].split("_")[0] || "en";
+    const _scOptLangBase = (lang) => {
+        const s = String(lang ?? "").trim().toLowerCase();
+        return (!s || s === "auto" || s === "detect" || s === "automatic") ? "" : _scLangBase(s);
+    };
     const _scUi = (lang) => _SC_UI[_scLangBase(lang)] || _SC_UI.en;
 
     window.__speech_coach_session_stats = window.__speech_coach_session_stats || {
@@ -343,27 +347,92 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
         .replace(/\s+/g, " ")
         .trim();
 
+    window.__speech_coach_stt_mode = window.__speech_coach_stt_mode || "auto";
+    window.__speech_coach_stt_lang = window.__speech_coach_stt_lang || "";
+    window.__speech_coach_detected_lang = window.__speech_coach_detected_lang || "";
+
+    const _scReadSttDomLang = () => {
+        if (typeof document === "undefined") return null;
+        const sel = document.querySelector('[data-testid="call-stt-language"]');
+        if (!sel) return null;
+        const raw = String(sel.value || "").trim().toLowerCase();
+        return (!raw || raw === "auto" || raw === "detect" || raw === "automatic") ? "" : _scLangBase(raw);
+    };
+
+    const _scIsAutoMode = () => {
+        const domL = _scReadSttDomLang();
+        if (domL !== null) return domL === "";
+        if (window.__speech_coach_stt_mode === "auto") return true;
+        return !String(window.__speech_coach_stt_lang || "").trim();
+    };
+
+    const _scGetEffectiveLang = () => {
+        const domL = _scReadSttDomLang();
+        if (domL !== null) {
+            return domL ? domL : _scOptLangBase(window.__speech_coach_detected_lang);
+        }
+        if (window.__speech_coach_stt_lang) return _scOptLangBase(window.__speech_coach_stt_lang);
+        return _scOptLangBase(window.__speech_coach_detected_lang);
+    };
+
+    const _scGetLangLabel = (code) => {
+        const c = _scOptLangBase(code);
+        if (!c) return "Auto";
+        const known = window.__speech_coach_target_languages.find(l => l.code === c);
+        if (known) return known.name;
+        if (typeof document !== "undefined") {
+            const sel = document.querySelector('[data-testid="call-stt-language"]');
+            if (sel && sel.options) {
+                for (const op of sel.options) {
+                    if (_scLangBase(op.value) === c && String(op.textContent || "").trim()) {
+                        return String(op.textContent).trim();
+                    }
+                }
+            }
+        }
+        return c.toUpperCase();
+    };
+
     window.__owuiGetCoachTtsLanguage = function() {
         if (localStorage.getItem("speech_coach_enabled") !== "true") return null;
-        return _scLangBase(localStorage.getItem("speech_coach_target_lang") || "en");
+        const eff = _scGetEffectiveLang();
+        return eff || null;
     };
 
     window.__owuiSyncCoachLangFromStt = function(sttLang) {
-        if (localStorage.getItem("speech_coach_enabled") !== "true") return false;
         const raw = String(sttLang ?? "").trim().toLowerCase();
-        if (!raw || raw === "auto" || raw === "detect" || raw === "automatic") return false;
+        const isAuto = !raw || raw === "auto" || raw === "detect" || raw === "automatic";
+        if (isAuto) {
+            const wasFixed = window.__speech_coach_stt_mode !== "auto" || Boolean(window.__speech_coach_stt_lang);
+            window.__speech_coach_stt_mode = "auto";
+            window.__speech_coach_stt_lang = "";
+            if (wasFixed) {
+                window.__speech_coach_detected_lang = "";
+                window.__last_speech_coach_analysis = null;
+                if (localStorage.getItem("speech_coach_enabled") === "true") {
+                    window.__renderSpeechCoachLivePill?.();
+                }
+            }
+            return wasFixed;
+        }
         const base = _scLangBase(raw);
-        const supported = window.__speech_coach_target_languages.some(l => l.code === base);
-        if (!supported) return false;
-        const prev = _scLangBase(localStorage.getItem("speech_coach_target_lang") || "en");
-        if (prev === base) return false;
+        const prev = window.__speech_coach_stt_lang || "";
+        const prevMode = window.__speech_coach_stt_mode || "";
+        window.__speech_coach_stt_mode = "fixed";
+        window.__speech_coach_stt_lang = base;
+        window.__speech_coach_detected_lang = "";
         localStorage.setItem("speech_coach_target_lang", base);
-        const sents = window.__speech_coach_practice_sentences[base] || window.__speech_coach_practice_sentences.en;
-        localStorage.setItem("speech_coach_practice_target", sents[0]);
-        window.__speech_coach_target_source = "preset";
-        window.__last_speech_coach_analysis = null;
-        window.__renderSpeechCoachLivePill?.();
-        return true;
+        if (prev !== base || prevMode !== "fixed") {
+            const sents = window.__speech_coach_practice_sentences[base] || window.__speech_coach_practice_sentences.en;
+            localStorage.setItem("speech_coach_practice_target", sents[0]);
+            window.__speech_coach_target_source = "preset";
+            window.__last_speech_coach_analysis = null;
+            if (localStorage.getItem("speech_coach_enabled") === "true") {
+                window.__renderSpeechCoachLivePill?.();
+            }
+            return true;
+        }
+        return false;
     };
 
     window.__resetSpeechCoachSessionStats = function() {
@@ -455,7 +524,7 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
         const lastAcc = lastPron?.accuracy_score != null ? Number(lastPron.accuracy_score) : null;
         if (_scHasRetryCue(raw) && (lastAcc === null || lastAcc < 0.80)) return false;
 
-        const targetLang = _scLangBase(localStorage.getItem("speech_coach_target_lang") || "en");
+        const targetLang = _scGetEffectiveLang() || _scLangBase(localStorage.getItem("speech_coach_target_lang") || "en");
         const defaultSents = window.__speech_coach_practice_sentences[targetLang] || window.__speech_coach_practice_sentences.en;
         const prevTarget = localStorage.getItem("speech_coach_practice_target") || defaultSents[0];
         const spokenText = window.__last_speech_coach_analysis?.transcript || "";
@@ -487,6 +556,10 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
                 overlay.appendChild(coachContainer);
             }
         }
+        const initStt = _scReadSttDomLang();
+        if (initStt !== null) {
+            window.__owuiSyncCoachLangFromStt?.(initStt);
+        }
         window.__renderSpeechCoachLivePill();
     };
 
@@ -495,11 +568,17 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
         if (!container) return;
         const enabled = localStorage.getItem("speech_coach_enabled") === "true";
         const mode = localStorage.getItem("speech_coach_mode") || "interactive";
-        const targetLang = _scLangBase(localStorage.getItem("speech_coach_target_lang") || "en");
+        const domSttLang = _scReadSttDomLang();
+        const isAuto = domSttLang !== null ? (domSttLang === "") : _scIsAutoMode();
+        const effLang = domSttLang ? domSttLang : (isAuto ? _scOptLangBase(window.__speech_coach_detected_lang) : _scOptLangBase(window.__speech_coach_stt_lang));
+        const targetLang = effLang || "en";
         const ui = _scUi(targetLang);
         const defaultSents = window.__speech_coach_practice_sentences[targetLang] || window.__speech_coach_practice_sentences.en;
         const refText = localStorage.getItem("speech_coach_practice_target") || defaultSents[0];
-        const langObj = window.__speech_coach_target_languages.find(l => l.code === targetLang) || { name: targetLang.toUpperCase() };
+        const langDisplay = isAuto
+            ? (effLang ? `Auto · ${_scGetLangLabel(effLang)}` : "Auto")
+            : _scGetLangLabel(effLang);
+        const langObj = { name: langDisplay };
 
         if (!enabled) {
             container.innerHTML = `
@@ -574,11 +653,11 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
                             <span>🎓</span>
                             <span>${_scEsc(ui.coach)}: <strong>${_scEsc(modeNames[mode] || mode)}</strong></span>
                         </button>
-                        <button type="button" id="speech-coach-lang-btn"
-                            class="px-2.5 py-1.5 text-xs rounded-full bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 border border-gray-200 dark:border-gray-700 transition flex items-center gap-1 cursor-pointer">
+                        <span id="speech-coach-lang-btn" title="${_scEsc(isAuto ? 'Follows STT language (Auto / detected)' : 'Follows STT language')}"
+                            class="px-2.5 py-1.5 text-xs rounded-full bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 flex items-center gap-1 select-none">
                             <span>🌐</span>
                             <span>${_scEsc(langObj.name)}</span>
-                        </button>
+                        </span>
                         <button type="button" id="speech-coach-mode-btn"
                             class="px-2.5 py-1.5 text-xs rounded-full bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 border border-gray-200 dark:border-gray-700 transition cursor-pointer">
                             <span>⚙️ ${_scEsc(ui.switchMode)}</span>
@@ -598,14 +677,8 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
                 if (!enabling) {
                     window.__owuiPendingCoachTelemetry = null;
                 } else {
-                    const sttSel = document.querySelector('[data-testid="call-stt-language"]');
-                    const sttVal = String(sttSel?.value || "").trim().toLowerCase();
-                    if (sttVal && sttVal !== "auto") {
-                        window.__owuiSyncCoachLangFromStt?.(sttVal);
-                    } else {
-                        const coachLang = _scLangBase(localStorage.getItem("speech_coach_target_lang") || "en");
-                        window.__owuiSetSttLanguage?.(coachLang);
-                    }
+                    const sttVal = _scReadSttDomLang();
+                    window.__owuiSyncCoachLangFromStt?.(sttVal || "");
                 }
                 window.__renderSpeechCoachLivePill();
             };
@@ -621,25 +694,10 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
                 window.__renderSpeechCoachLivePill();
             };
         }
-        const langBtn = document.getElementById("speech-coach-lang-btn");
-        if (langBtn) {
-            langBtn.onclick = function() {
-                const langs = window.__speech_coach_target_languages.map(l => l.code);
-                const curr = _scLangBase(localStorage.getItem("speech_coach_target_lang") || "en");
-                const next = langs[(langs.indexOf(curr) + 1) % langs.length];
-                localStorage.setItem("speech_coach_target_lang", next);
-                const sents = window.__speech_coach_practice_sentences[next] || window.__speech_coach_practice_sentences.en;
-                localStorage.setItem("speech_coach_practice_target", sents[0]);
-                window.__speech_coach_target_source = "preset";
-                window.__last_speech_coach_analysis = null;
-                window.__owuiSetSttLanguage?.(next);
-                window.__renderSpeechCoachLivePill();
-            };
-        }
         const nextBtn = document.getElementById("speech-coach-next-btn");
         if (nextBtn) {
             nextBtn.onclick = function() {
-                const currLang = _scLangBase(localStorage.getItem("speech_coach_target_lang") || "en");
+                const currLang = _scGetEffectiveLang() || "en";
                 const sents = window.__speech_coach_practice_sentences[currLang] || window.__speech_coach_practice_sentences.en;
                 const currSent = localStorage.getItem("speech_coach_practice_target") || sents[0];
                 const nextSent = sents[(sents.indexOf(currSent) + 1) % sents.length];
@@ -659,7 +717,7 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
         if (listenBtn) {
             listenBtn.onclick = async function() {
                 listenBtn.disabled = true;
-                const tLang = _scLangBase(localStorage.getItem("speech_coach_target_lang") || "en");
+                const tLang = _scGetEffectiveLang() || "en";
                 const lUi = _scUi(tLang);
                 listenBtn.innerHTML = `<span>⏳</span> <span>${_scEsc(lUi.playing)}</span>`;
                 const defaultSents = window.__speech_coach_practice_sentences[tLang] || window.__speech_coach_practice_sentences.en;
@@ -787,18 +845,21 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
 
     window.__owuiTranscribeCoach = async function(token, file, language, enforceLanguage, sttModel) {
         const coachMode = localStorage.getItem("speech_coach_mode") || "interactive";
-        const targetLang = _scLangBase(localStorage.getItem("speech_coach_target_lang") || "en");
+        const rawL = String(language || "").trim().toLowerCase();
+        const effLang = (rawL && rawL !== "auto" && rawL !== "detect" && rawL !== "automatic") ? _scLangBase(rawL) : "";
+        const targetLang = effLang || _scLangBase(window.__speech_coach_detected_lang || "") || "en";
         const defaultSents = window.__speech_coach_practice_sentences[targetLang] || window.__speech_coach_practice_sentences.en;
         const refText = localStorage.getItem("speech_coach_practice_target") || defaultSents[0];
         const fd = new FormData();
         fd.append("file", file);
-        const effLang = language || (coachMode === "practice" ? targetLang : "");
         if (effLang) fd.append("language", effLang);
         if (effLang && enforceLanguage) fd.append("enforce_language", "true");
         if (sttModel && String(sttModel).trim()) fd.append("stt_model", String(sttModel).trim());
         fd.append("speech_coach", "true");
         fd.append("speech_coach_mode", coachMode);
-        fd.append("target_language", targetLang);
+        if (effLang) {
+            fd.append("target_language", effLang);
+        }
         if (coachMode === "practice" && refText) {
             fd.append("reference_text", refText);
         }
@@ -831,7 +892,7 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
             return null;
         }
         const mode = localStorage.getItem("speech_coach_mode") || "interactive";
-        const targetLang = _scLangBase(localStorage.getItem("speech_coach_target_lang") || "en");
+        const targetLang = _scGetEffectiveLang() || _scLangBase(localStorage.getItem("speech_coach_target_lang") || "en");
         const pending = window.__owuiPendingCoachTelemetry;
         window.__owuiPendingCoachTelemetry = null;
         if (mode === "passive") {
@@ -852,10 +913,22 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
         if (!isCoach || !result.speech_analysis) return result.text;
 
         const coachMode = localStorage.getItem("speech_coach_mode") || "interactive";
-        const targetLang = _scLangBase(localStorage.getItem("speech_coach_target_lang") || "en");
+        const sa = result.speech_analysis;
+        const detRaw = sa.language?.detected || sa.language?.effective || result.language || "";
+        const detLang = (detRaw && String(detRaw).trim().toLowerCase() !== "auto") ? _scLangBase(detRaw) : "";
+        if (_scIsAutoMode() && detLang) {
+            const prevDet = _scLangBase(window.__speech_coach_detected_lang || "");
+            window.__speech_coach_detected_lang = detLang;
+            localStorage.setItem("speech_coach_target_lang", detLang);
+            if (prevDet !== detLang && window.__speech_coach_target_source !== "coach") {
+                const detSents = window.__speech_coach_practice_sentences[detLang] || window.__speech_coach_practice_sentences.en;
+                localStorage.setItem("speech_coach_practice_target", detSents[0]);
+            }
+            window.__renderSpeechCoachLivePill?.();
+        }
+        const targetLang = _scGetEffectiveLang() || detLang || _scLangBase(localStorage.getItem("speech_coach_target_lang") || "en");
         const defaultSents = window.__speech_coach_practice_sentences[targetLang] || window.__speech_coach_practice_sentences.en;
         const refText = localStorage.getItem("speech_coach_practice_target") || defaultSents[0];
-        const sa = result.speech_analysis;
         const scoredTarget = sa.target_sentence || refText;
         const metrics = sa.metrics || {};
         const fluency = sa.fluency || {};
