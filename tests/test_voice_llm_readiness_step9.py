@@ -938,6 +938,61 @@ console.log("COACH_LANG_NODE_OK");
         ast.parse(src, filename=str(mw_path))
         self.assertIn("_voice_model_hint", src)
         self.assertIn("'instruct' in _voice_model_hint and 'thinking' not in _voice_model_hint", src)
+        self.assertIn("voice_input_audio", src)
+        self.assertIn("input_audio", src)
+
+    def test_standard_voice_raw_audio_helpers_gate_on_model_capability(self):
+        import shutil
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node binary unavailable")
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("s9_raw_audio", SCRIPTS_DIR / "build_openwebui_v0135_voice_llm_readiness_patch.py")
+        s9 = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(s9)
+        script = f"""
+globalThis.window = globalThis;
+globalThis.document = {{ createElement: () => ({{ classList: {{ toggle() {{}} }}, style: {{}} }}) }};
+{s9.VOICE_LLM_HELPER_JS}
+window.__owuiVoiceLlmSnap = {{
+  eligible_models: [
+    {{ id: "qwen3-omni-30b-a3b-instruct-q4_k_m", name: "Qwen3 Omni 30B", raw_audio_input: true }},
+    {{ id: "glm-4.7-flash-q4_k_m", name: "GLM 4.7 Flash", raw_audio_input: false }},
+  ]
+}};
+const bytes = new Uint8Array(200);
+const wavBlob = {{
+  size: bytes.byteLength,
+  type: "audio/wav",
+  arrayBuffer: async () => bytes.buffer,
+}};
+const nonAudio = await window.__owuiStageVoiceInputAudio(wavBlob, "glm-4.7-flash-q4_k_m");
+const consumedEmpty = window.__owuiConsumeVoiceInputAudio();
+const omniStaged = await window.__owuiStageVoiceInputAudio(wavBlob, "qwen3-omni-30b-a3b-instruct-q4_k_m");
+const consumedOmni = window.__owuiConsumeVoiceInputAudio();
+const consumedSecond = window.__owuiConsumeVoiceInputAudio();
+console.log(JSON.stringify({{
+  rawOmni: window.__owuiModelSupportsRawAudio("qwen3-omni-30b-a3b-instruct-q4_k_m"),
+  rawGlm: window.__owuiModelSupportsRawAudio("glm-4.7-flash-q4_k_m"),
+  nonAudio,
+  consumedEmpty,
+  omniFormat: consumedOmni?.format,
+  omniHasData: Boolean(consumedOmni?.data && consumedOmni.data.length > 0),
+  consumedSecond,
+  stagedMatch: omniStaged?.data === consumedOmni?.data,
+}}));
+"""
+        proc = subprocess.run([node_bin, "--input-type=module", "-e", script], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        data = json.loads(proc.stdout.strip())
+        self.assertTrue(data["rawOmni"])
+        self.assertFalse(data["rawGlm"])
+        self.assertIsNone(data["nonAudio"])
+        self.assertIsNone(data["consumedEmpty"])
+        self.assertEqual(data["omniFormat"], "wav")
+        self.assertTrue(data["omniHasData"])
+        self.assertTrue(data["stagedMatch"])
+        self.assertIsNone(data["consumedSecond"])
 
 
 if __name__ == "__main__":

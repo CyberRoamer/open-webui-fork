@@ -2436,8 +2436,10 @@ async def process_chat_payload(request, form_data, user, metadata, model):
 
     features = form_data.pop('features', None) or {}
     extra_params['__features__'] = features
+    voice_input_audio = None
     if features:
         if 'voice' in features and features['voice']:
+            voice_input_audio = features.get('voice_input_audio')
             _voice_model_hint = ' '.join(
                 str(x)
                 for x in (
@@ -3245,6 +3247,36 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             convert_output_to_messages(initial_output, raw=True, reasoning_format=get_reasoning_format(model))
         )
     metadata['initial_output'] = initial_output
+
+    if (
+        isinstance(voice_input_audio, dict)
+        and isinstance(voice_input_audio.get('data'), str)
+        and voice_input_audio['data'].strip()
+        and str(voice_input_audio.get('format') or 'wav').strip().lower() in {'wav', 'mp3', 'pcm16'}
+    ):
+        _va_b64 = voice_input_audio['data'].strip()
+        _va_fmt = str(voice_input_audio.get('format') or 'wav').strip().lower()
+        if len(_va_b64) <= 2_600_000 and isinstance(form_data.get('messages'), list):
+            for _msg in reversed(form_data['messages']):
+                if isinstance(_msg, dict) and _msg.get('role') == 'user':
+                    _cur_content = _msg.get('content')
+                    _kept_parts = []
+                    if isinstance(_cur_content, list):
+                        for _part in _cur_content:
+                            if not isinstance(_part, dict):
+                                continue
+                            if _part.get('type') == 'text':
+                                if sources and str(_part.get('text') or '').strip():
+                                    _kept_parts.append(_part)
+                            elif _part.get('type') != 'input_audio':
+                                _kept_parts.append(_part)
+                    elif isinstance(_cur_content, str) and sources and _cur_content.strip():
+                        _kept_parts.append({'type': 'text', 'text': _cur_content})
+                    _msg['content'] = [
+                        *_kept_parts,
+                        {'type': 'input_audio', 'input_audio': {'data': _va_b64, 'format': _va_fmt}},
+                    ]
+                    break
 
     return form_data, metadata, events, False
 

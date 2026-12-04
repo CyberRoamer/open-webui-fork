@@ -43,7 +43,7 @@ TARGETS: tuple[PatchTarget, ...] = (
         filename="B1EqPYAs.js",
         orig_filename="B1EqPYAs.js.orig",
         expected_orig_sha256="29d6b2a2e76eff38c3bd7602c006459ed8d19c405eeaa06b28da52b81347e31c",
-        expected_patched_sha256="02a71f92a351a0e6878e2c274443f28b9d76629b5571196e2d9eaf31511ffe4e",
+        expected_patched_sha256="9daf66bfe0811ec6950fb2626b12513a76bee04d24a0dc427def1dc3421456f7",
     ),
     PatchTarget(
         name="CaoI0pp2.js",
@@ -79,7 +79,7 @@ TARGETS: tuple[PatchTarget, ...] = (
         filename="middleware.py",
         orig_filename="middleware.py.orig",
         expected_orig_sha256="919b4dc69c6356d65ed1198467710f00933de3b08825f5c5b96a5f3d5f066f7d",
-        expected_patched_sha256="fbfe0a15b631dde2a20c5d813416460d554ec5ac023b77cca094011e7dc5110d",
+        expected_patched_sha256="2a6f00e101b251e31f316d4214c74a23d69a3686d501533b01831df7e703abc7",
     ),
     PatchTarget(
         name="headers.py",

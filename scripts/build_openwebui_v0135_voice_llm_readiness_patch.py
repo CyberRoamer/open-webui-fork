@@ -342,6 +342,24 @@ VOICE_LLM_HELPER_JS = (
     'const disp=segments[st.idx]||txt;'
     'capTEl.classList?.toggle?.("text-left",disp.length>85||disp.includes("\\n"));'
     'if(capTEl.textContent!==disp){capTEl.textContent=disp;capTEl.scrollTop=0}};'
+    'window.__owuiPendingVoiceInputAudio=null;'
+    'window.__owuiModelSupportsRawAudio=modelId=>{const m=String(modelId||"").trim().toLowerCase();if(!m)return !1;'
+    'const ls=Array.isArray(window.__owuiVoiceLlmSnap?.eligible_models)?window.__owuiVoiceLlmSnap.eligible_models:[];'
+    'const hit=ls.find(x=>String(x?.id||"").trim().toLowerCase()===m||String(x?.name||"").trim().toLowerCase()===m);'
+    'return Boolean(hit?.raw_audio_input)};'
+    'window.__owuiConsumeVoiceInputAudio=()=>{const v=window.__owuiPendingVoiceInputAudio||null;window.__owuiPendingVoiceInputAudio=null;return v};'
+    'window.__owuiStageVoiceInputAudio=async(blob,modelId)=>{window.__owuiPendingVoiceInputAudio=null;'
+    'if(!blob||blob.size<100||!window.__owuiModelSupportsRawAudio(modelId))return null;'
+    'try{let ab=null;const tp=String(blob.type||"").toLowerCase();'
+    'if(tp.includes("wav")){ab=await blob.arrayBuffer()}'
+    'else if(typeof AudioContext<"u"||typeof webkitAudioContext<"u"){const AC=typeof AudioContext<"u"?AudioContext:webkitAudioContext,ctx=new AC;'
+    'try{const raw=await blob.arrayBuffer(),dec=await ctx.decodeAudioData(raw.slice(0)),tgtSr=16e3,ch0=dec.getChannelData(0),lenOut=Math.max(1,Math.floor(dec.duration*tgtSr)),'
+    'buf=new ArrayBuffer(44+lenOut*2),dv=new DataView(buf),ws=(off,st)=>{for(let i=0;i<st.length;i++)dv.setUint8(off+i,st.charCodeAt(i))};'
+    'ws(0,"RIFF");dv.setUint32(4,36+lenOut*2,!0);ws(8,"WAVE");ws(12,"fmt ");dv.setUint32(16,16,!0);dv.setUint16(20,1,!0);dv.setUint16(22,1,!0);dv.setUint32(24,tgtSr,!0);dv.setUint32(28,tgtSr*2,!0);dv.setUint16(32,2,!0);dv.setUint16(34,16,!0);ws(36,"data");dv.setUint32(40,lenOut*2,!0);'
+    'const ratio=dec.sampleRate/tgtSr;let p0=44;for(let i=0;i<lenOut;i++){const si=Math.min(ch0.length-1,Math.floor(i*ratio)),s=Math.max(-1,Math.min(1,ch0[si]||0));dv.setInt16(p0,s<0?s*32768:s*32767,!0);p0+=2}ab=buf}finally{try{await ctx.close()}catch{}}}'
+    'if(!ab||ab.byteLength>192e4)return null;const u8=new Uint8Array(ab);let bin="";'
+    'for(let i=0;i<u8.length;i+=8192)bin+=String.fromCharCode(...u8.subarray(i,i+8192));'
+    'const res={data:btoa(bin),format:"wav"};window.__owuiPendingVoiceInputAudio=res;return res}catch{window.__owuiPendingVoiceInputAudio=null;return null}};'
     "})();"
 )
 
@@ -964,6 +982,26 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         '_setCap("Assistant",txt),r(fe,!0),r(_hasSpoken,!0),_syncDbg();try{if(c().audio?.tts?.engine!=="browser-kokoro"&&!w()?.audio?.tts?.engine){await de(txt,sig)}else{const ok=await _ttsSynthesizeWithRetry(rec,sig);if(ok&&!sig.aborted&&epoch===_auVoiceEpoch){await Ae(rec,sig)}}}catch{}finally{',
         'r(fe,!0),r(_hasSpoken,!0),_syncDbg();const _auCapDrv=window.__owuiDriveAudioCaptions?.(txt,{getAudioEl:()=>(c().audio?.tts?.engine!=="browser-kokoro"&&!w()?.audio?.tts?.engine)?null:e(V),rate:c().audio?.tts?.playbackRate??1},sg=>_setCap("Assistant",sg),sig);try{if(c().audio?.tts?.engine!=="browser-kokoro"&&!w()?.audio?.tts?.engine){await de(txt,sig)}else{const ok=await _ttsSynthesizeWithRetry(rec,sig);if(ok&&!sig.aborted&&epoch===_auVoiceEpoch){await Ae(rec,sig)}}}catch{}finally{_auCapDrv?.();',
         "G4 ask_user synchronized audio-driven response captions",
+    )
+
+    # 12. Forward current-turn raw WAV audio in Standard Voice when LLM supports raw_audio_input
+    content = _replace_once(
+        content,
+        'if(_auBlk())return;r(_srvBusy,!0),r(_hasSpoken,!1);try{const pt=await U()(window.__owuiFormatCoachPrompt?window.__owuiFormatCoachPrompt(Qe):Qe.text,{_raw:!0});if(!pt||pt.status!=="submitted")r(_srvBusy,!1)}catch(err){r(_srvBusy,!1);throw err}',
+        'if(_auBlk())return;r(_srvBusy,!0),r(_hasSpoken,!1);await window.__owuiStageVoiceInputAudio?.(vt,e(_activeLlm)||e(_llmSel)||W());try{const pt=await U()(window.__owuiFormatCoachPrompt?window.__owuiFormatCoachPrompt(Qe):Qe.text,{_raw:!0});if(!pt||pt.status!=="submitted"){window.__owuiConsumeVoiceInputAudio?.();r(_srvBusy,!1)}}catch(err){window.__owuiConsumeVoiceInputAudio?.();r(_srvBusy,!1);throw err}',
+        "G4 stage raw input_audio for raw_audio_input LLMs",
+    )
+    content = _replace_once(
+        content,
+        '...(L()&&e(tt)==="current"&&!e(_t)?.connected&&window.__owuiConsumeCoachConfig?(()=>{const _sc=window.__owuiConsumeCoachConfig();return _sc?{speech_coach:_sc}:{}})():{})',
+        '...(L()&&e(tt)==="current"&&!e(_t)?.connected&&window.__owuiConsumeCoachConfig?(()=>{const _sc=window.__owuiConsumeCoachConfig();return _sc?{speech_coach:_sc}:{}})():{}),...(L()&&e(tt)==="current"&&!e(_t)?.connected&&window.__owuiConsumeVoiceInputAudio?(()=>{const _va=window.__owuiConsumeVoiceInputAudio();return _va?{voice_input_audio:_va}:{}})():{})',
+        "Bm attach transient voice_input_audio feature",
+    )
+    content = _replace_once(
+        content,
+        'gn(async()=>{_auClr();window.__owuiApplyVoiceLockDom?.(!1);window.__cleanupSpeechCoachUI?.();',
+        'gn(async()=>{_auClr();window.__owuiConsumeVoiceInputAudio?.();window.__owuiApplyVoiceLockDom?.(!1);window.__cleanupSpeechCoachUI?.();',
+        "G4 clear pending raw audio on unmount",
     )
 
     return content
