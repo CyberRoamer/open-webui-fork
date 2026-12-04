@@ -277,6 +277,31 @@ def version_build_assets(
                 _atomic_write_bytes(full, new_txt.encode("utf-8"))
                 rewritten_static_files.append(rel)
 
+    version_json_path = build_dir / "_app" / "version.json"
+    if generated_files and version_json_path.is_file():
+        try:
+            ver_data = json.loads(version_json_path.read_text(encoding="utf-8"))
+            if isinstance(ver_data, dict) and isinstance(ver_data.get("version"), str):
+                patch_tag = hashlib.sha256(
+                    "|".join(sorted(generated_files)).encode("utf-8")
+                ).hexdigest()[:8]
+                base_ver = re.sub(r"\.p[0-9a-f]{8}$", "", ver_data["version"])
+                next_ver = f"{base_ver}.p{patch_tag}"
+                if ver_data["version"] != next_ver:
+                    ver_data["version"] = next_ver
+                    ver_rel = "_app/version.json"
+                    bak = backup_root / ver_rel
+                    bak.parent.mkdir(parents=True, exist_ok=True)
+                    if not bak.is_file():
+                        _atomic_write_bytes(bak, version_json_path.read_bytes())
+                    _atomic_write_bytes(
+                        version_json_path,
+                        (json.dumps(ver_data, separators=(",", ":")) + "\n").encode("utf-8"),
+                    )
+                    rewritten_static_files.append(ver_rel)
+        except Exception:
+            pass
+
     manifest = {
         "seeds": sorted(seed_basenames),
         "generated_files": generated_files,

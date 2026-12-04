@@ -81,7 +81,7 @@ apply_verified_patch \
   "${APP_DIR}/build/_app/immutable/chunks/B1EqPYAs.js.orig" \
   "${PATCH_DIR}/B1EqPYAs.js" \
   "29d6b2a2e76eff38c3bd7602c006459ed8d19c405eeaa06b28da52b81347e31c" \
-  "9daf66bfe0811ec6950fb2626b12513a76bee04d24a0dc427def1dc3421456f7"
+  "2c9f155f94024da551c20dfadb4d6fd539ab89bd1b9ee885d14d3f9289be72dd"
 
 apply_verified_patch \
   "CaoI0pp2.js" \
@@ -113,7 +113,7 @@ apply_verified_patch \
   "${APP_DIR}/backend/open_webui/utils/middleware.py.orig" \
   "${PATCH_DIR}/middleware.py" \
   "919b4dc69c6356d65ed1198467710f00933de3b08825f5c5b96a5f3d5f066f7d" \
-  "2a6f00e101b251e31f316d4214c74a23d69a3686d501533b01831df7e703abc7"
+  "d5bc52b88102384655fcc4051e97cfd7a1e1c14b3935a290bc36de9537e705d3"
 
 apply_verified_patch \
   "headers.py" \

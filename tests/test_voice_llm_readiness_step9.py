@@ -940,6 +940,10 @@ console.log("COACH_LANG_NODE_OK");
         self.assertIn("'instruct' in _voice_model_hint and 'thinking' not in _voice_model_hint", src)
         self.assertIn("voice_input_audio", src)
         self.assertIn("input_audio", src)
+        self.assertIn("direct microphone audio", src)
+        b1_src = (PATCHES_V0135 / "B1EqPYAs.js").read_text(encoding="utf-8")
+        self.assertIn("owui:voice-transcript-update", b1_src)
+        self.assertIn("if(!_auCur()&&!_auBlk()&&!_needsCoachWait&&window.__owuiModelSupportsRawAudio?.(_actLlm))", b1_src)
 
     def test_standard_voice_raw_audio_helpers_gate_on_model_capability(self):
         import shutil

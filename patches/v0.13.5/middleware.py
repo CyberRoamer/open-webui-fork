@@ -3276,6 +3276,12 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                         *_kept_parts,
                         {'type': 'input_audio', 'input_audio': {'data': _va_b64, 'format': _va_fmt}},
                     ]
+                    form_data['messages'] = add_or_update_system_message(
+                        "The user's current turn includes direct microphone audio (input_audio), "
+                        'which you can hear and process directly.',
+                        form_data['messages'],
+                        append=True,
+                    )
                     break
 
     return form_data, metadata, events, False

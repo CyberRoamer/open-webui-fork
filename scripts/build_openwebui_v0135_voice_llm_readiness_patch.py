@@ -877,7 +877,11 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         'if(!want)return;const all=m()??[];const mt=all.find(x=>x.id===want)||all.find(x=>String(x.id||"").toLowerCase()===want.toLowerCase())||all.find(x=>String(x.name||"").toLowerCase()===want.toLowerCase());'
         'const tgt=mt?mt.id:want;if(e(Ur)!==void 0)r(Ur,void 0);const curW=e(Wt);if(!Array.isArray(curW)||curW.length!==1||curW[0]!==tgt)r(Wt,[tgt]);const curB=e(Br);if(!Array.isArray(curB)||curB.length!==1||curB[0]!==tgt)r(Br,[tgt])};'
         'window.addEventListener("owui:voice-select-llm",_onVoiceSel);'
-        'return()=>{window.removeEventListener("owui:voice-select-llm",_onVoiceSel);e(_t)?.end()}})()));'
+        'const _onVoiceTx=ev=>{const uId=String(ev?.detail?.userMessageId||"").trim(),txt=String(ev?.detail?.text||"").trim(),cId=String(ev?.detail?.chatId||"").trim();'
+        'if(!uId||!txt)return;const hist=e(we),msg=hist?.messages?.[uId];if(!msg)return;msg.content=txt;Na(we,hist.messages[uId]=msg);'
+        'const cur=hist.currentId?hist.messages[hist.currentId]:null;if(cId&&a()===cId&&(!cur||cur.role!=="assistant"||cur.done))Id(cId,hist).catch(()=>{})};'
+        'window.addEventListener("owui:voice-transcript-update",_onVoiceTx);'
+        'return()=>{window.removeEventListener("owui:voice-select-llm",_onVoiceSel);window.removeEventListener("owui:voice-transcript-update",_onVoiceTx);e(_t)?.end()}})()));'
     )
     content = _replace_once(content, old_chat_c2_tail, new_chat_c2_tail, "Chat Br owui:voice-select-llm sync")
 
@@ -984,12 +988,21 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         "G4 ask_user synchronized audio-driven response captions",
     )
 
-    # 12. Forward current-turn raw WAV audio in Standard Voice when LLM supports raw_audio_input
+    # 12. Forward current-turn raw WAV audio immediately without waiting for STT when LLM supports raw_audio_input
     content = _replace_once(
         content,
-        'if(_auBlk())return;r(_srvBusy,!0),r(_hasSpoken,!1);try{const pt=await U()(window.__owuiFormatCoachPrompt?window.__owuiFormatCoachPrompt(Qe):Qe.text,{_raw:!0});if(!pt||pt.status!=="submitted")r(_srvBusy,!1)}catch(err){r(_srvBusy,!1);throw err}',
-        'if(_auBlk())return;r(_srvBusy,!0),r(_hasSpoken,!1);await window.__owuiStageVoiceInputAudio?.(vt,e(_activeLlm)||e(_llmSel)||W());try{const pt=await U()(window.__owuiFormatCoachPrompt?window.__owuiFormatCoachPrompt(Qe):Qe.text,{_raw:!0});if(!pt||pt.status!=="submitted"){window.__owuiConsumeVoiceInputAudio?.();r(_srvBusy,!1)}}catch(err){window.__owuiConsumeVoiceInputAudio?.();r(_srvBusy,!1);throw err}',
-        "G4 stage raw input_audio for raw_audio_input LLMs",
+        'const xt=bp(vt,_blobName(vt)),_scOn=localStorage.getItem("speech_coach_enabled")==="true"&&Boolean(window.__owuiIsCoachSupported?.()),_sttLang=_sttNorm(e(_sttLocal)??c()?.audio?.stt?.language)||void 0,_sttEnf=Boolean(_sttLang&&(e(_sttEnforce)??c()?.audio?.stt?.enforceLanguage)),_sttMod=_effSttModel(),Qe=await(_scOn&&window.__owuiTranscribeCoach?window.__owuiTranscribeCoach(localStorage.token,xt,_sttLang,_sttEnf,_sttMod):_owuiTranscribeStd(localStorage.token,xt,_sttLang,_sttEnf,_sttMod)).catch(pt=>(Nt.error(`${pt}`),null));if(Qe&&(Qe.text,Qe.text!=="")){_setCap("You",Qe.text);if(_auCur()){if(e(_auSub)||e(_auVoiceSt)==="submitting"||e(_auVoiceSt)==="cancelling_topic")return;await _auHandleVoiceAnswer(Qe.text);return}if(_auBlk())return;r(_srvBusy,!0),r(_hasSpoken,!1);try{const pt=await U()(window.__owuiFormatCoachPrompt?window.__owuiFormatCoachPrompt(Qe):Qe.text,{_raw:!0});if(!pt||pt.status!=="submitted")r(_srvBusy,!1)}catch(err){r(_srvBusy,!1);throw err}}',
+        'const xt=bp(vt,_blobName(vt)),_scOn=localStorage.getItem("speech_coach_enabled")==="true"&&Boolean(window.__owuiIsCoachSupported?.()),_sttLang=_sttNorm(e(_sttLocal)??c()?.audio?.stt?.language)||void 0,_sttEnf=Boolean(_sttLang&&(e(_sttEnforce)??c()?.audio?.stt?.enforceLanguage)),_sttMod=_effSttModel(),_actLlm=e(_activeLlm)||e(_llmSel)||W(),_scMode=localStorage.getItem("speech_coach_mode")||"interactive",_needsCoachWait=_scOn&&_scMode!=="passive";'
+        'if(!_auCur()&&!_auBlk()&&!_needsCoachWait&&window.__owuiModelSupportsRawAudio?.(_actLlm)){'
+        'const _stagedRaw=await window.__owuiStageVoiceInputAudio?.(vt,_actLlm);'
+        'if(_stagedRaw){'
+        '_setCap("You","\\u{1F399}\\uFE0F Voice message");r(_srvBusy,!0),r(_hasSpoken,!1);'
+        'let _bgU="",_bgC="",_bgT="";const _syncBgTx=()=>{if(!_bgT||!_bgU)return;if(e(_capRole)==="You")_setCap("You",_bgT);window.dispatchEvent(new CustomEvent("owui:voice-transcript-update",{detail:{userMessageId:_bgU,chatId:_bgC,text:_bgT}}))};'
+        '(_scOn&&window.__owuiTranscribeCoach?window.__owuiTranscribeCoach(localStorage.token,xt,_sttLang,_sttEnf,_sttMod):_owuiTranscribeStd(localStorage.token,xt,_sttLang,_sttEnf,_sttMod)).then(qRes=>{const tx=String(qRes?.text||"").trim();if(tx){_bgT=tx;_syncBgTx()}}).catch(()=>{});'
+        'try{const pt=await U()("\\u{1F399}\\uFE0F Voice message",{_raw:!0});if(!pt||pt.status!=="submitted"){window.__owuiConsumeVoiceInputAudio?.();r(_srvBusy,!1)}else if(pt.userMessageId){_bgU=pt.userMessageId;_bgC=pt.chatId||"";_syncBgTx()}}catch(err){window.__owuiConsumeVoiceInputAudio?.();r(_srvBusy,!1);throw err}'
+        'return}}'
+        'const Qe=await(_scOn&&window.__owuiTranscribeCoach?window.__owuiTranscribeCoach(localStorage.token,xt,_sttLang,_sttEnf,_sttMod):_owuiTranscribeStd(localStorage.token,xt,_sttLang,_sttEnf,_sttMod)).catch(pt=>(Nt.error(`${pt}`),null));if(Qe&&(Qe.text,Qe.text!=="")){_setCap("You",Qe.text);if(_auCur()){if(e(_auSub)||e(_auVoiceSt)==="submitting"||e(_auVoiceSt)==="cancelling_topic")return;await _auHandleVoiceAnswer(Qe.text);return}if(_auBlk())return;r(_srvBusy,!0),r(_hasSpoken,!1);await window.__owuiStageVoiceInputAudio?.(vt,_actLlm);try{const pt=await U()(window.__owuiFormatCoachPrompt?window.__owuiFormatCoachPrompt(Qe):Qe.text,{_raw:!0});if(!pt||pt.status!=="submitted"){window.__owuiConsumeVoiceInputAudio?.();r(_srvBusy,!1)}}catch(err){window.__owuiConsumeVoiceInputAudio?.();r(_srvBusy,!1);throw err}}',
+        "G4 direct raw input_audio without waiting for STT",
     )
     content = _replace_once(
         content,
