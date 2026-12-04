@@ -2052,3 +2052,56 @@ async def prepare_realtime_model(
                 'model': exc.model,
             },
         ) from None
+
+
+class VoiceLLMPrepareForm(BaseModel):
+    model: Optional[str] = None
+    mode: str = 'standard'
+    voice_model_id: Optional[str] = None
+
+
+@router.get('/voice/readiness')
+async def get_shared_voice_llm_readiness(
+    request: Request,
+    model: Optional[str] = None,
+    mode: str = 'standard',
+    voice_model_id: Optional[str] = None,
+    user=Depends(get_verified_user),
+):
+    """Shared Standard + Realtime Voice conversational LLM readiness check backed by AI Gateway."""
+    req_id = request.headers.get('x-request-id') or request.headers.get('x-correlation-id')
+    return await realtime.fetch_shared_voice_llm_readiness(
+        model=model,
+        mode=mode,
+        voice_model_id=voice_model_id,
+        request=request,
+        request_id=req_id,
+    )
+
+
+@router.post('/voice/prepare')
+async def prepare_shared_voice_llm_route(
+    request: Request,
+    form_data: Optional[VoiceLLMPrepareForm] = Body(default=None),
+    user=Depends(get_verified_user),
+):
+    """Trigger non-blocking deduplicated conversational LLM loading on AI Gateway."""
+    req_id = request.headers.get('x-request-id') or request.headers.get('x-correlation-id')
+    status_code, payload = await realtime.prepare_shared_voice_llm(
+        model=form_data.model if form_data else None,
+        mode=form_data.mode if form_data else 'standard',
+        voice_model_id=form_data.voice_model_id if form_data else None,
+        request=request,
+        request_id=req_id,
+    )
+    if status_code >= 400:
+        err = payload.get('error') if isinstance(payload, dict) else {}
+        raise HTTPException(
+            status_code=status_code,
+            detail={
+                'code': (err or {}).get('code', 'load_failed'),
+                'message': (err or {}).get('message', f'HTTP {status_code}'),
+                'readiness': payload,
+            },
+        )
+    return payload
