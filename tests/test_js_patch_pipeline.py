@@ -179,6 +179,33 @@ class TestOpenWebUIV0135PatchPipeline(unittest.TestCase):
         patcher_src = (PATCHES_V0135 / "patch_openwebui_v0135.py").read_text(encoding="utf-8")
         self.assertNotIn("open-webui-patches", patcher_src)
 
+    def test_rebuild_and_verify_detects_coolify_drift_and_sync_manifests(self):
+        with tempfile.TemporaryDirectory(prefix="owui_sync_test_") as td:
+            tmp_patches = Path(td) / "v0.13.5"
+            shutil.copytree(PATCHES_V0135, tmp_patches)
+
+            # Corrupt a coolify entrypoint patched SHA -> verification must fail closed
+            coolify_path = tmp_patches / "coolify_entrypoint.sh"
+            orig_coolify = coolify_path.read_text(encoding="utf-8")
+            corrupted = orig_coolify.replace(
+                hashlib.sha256((PATCHES_V0135 / "B1EqPYAs.js").read_bytes()).hexdigest(),
+                "0" * 64,
+                1,
+            )
+            coolify_path.write_text(corrupted, encoding="utf-8")
+            with self.assertRaises(RuntimeError) as ctx:
+                rebuild_and_verify.rebuild_and_verify(patches_dir=tmp_patches, require_node=False)
+            self.assertIn("coolify_entrypoint.sh", str(ctx.exception))
+
+            # --sync-manifests deterministically heals all three manifests cleanly
+            res = rebuild_and_verify.rebuild_and_verify(
+                patches_dir=tmp_patches,
+                require_node=False,
+                sync_manifests=True,
+            )
+            self.assertIn("coolify_entrypoint.sh", res["synced_manifests"])
+            self.assertEqual(coolify_path.read_text(encoding="utf-8"), orig_coolify)
+
 
 if __name__ == "__main__":
     unittest.main()

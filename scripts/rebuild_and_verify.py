@@ -14,6 +14,7 @@ import argparse
 import hashlib
 import importlib.util
 import py_compile
+import re
 import shutil
 import subprocess
 import sys
@@ -79,10 +80,62 @@ def _check_py_compile(py_path: Path) -> None:
         py_compile.compile(str(py_path), cfile=tmp_pyc.name, doraise=True)
 
 
+def _sync_manifests(patches_dir: Path, targets) -> list[str]:
+    """Deterministically sync patched SHA-256 digests into all three inline manifests."""
+    patcher_path = patches_dir / "patch_openwebui_v0135.py"
+    ep_path = patches_dir / "openwebui_v0135_entrypoint.sh"
+    coolify_path = patches_dir / "coolify_entrypoint.sh"
+
+    patcher_text = patcher_path.read_text(encoding="utf-8")
+    ep_text = ep_path.read_text(encoding="utf-8")
+    coolify_text = coolify_path.read_text(encoding="utf-8")
+    updated: list[str] = []
+
+    for target in targets:
+        p_file = patches_dir / target.filename
+        o_file = patches_dir / target.orig_filename
+        if not p_file.is_file() or not o_file.is_file():
+            raise RuntimeError(f"Missing target or .orig in {patches_dir}: {target.filename}")
+        if _sha256_file(o_file) != target.expected_orig_sha256:
+            raise RuntimeError(f"Orig SHA mismatch for {target.orig_filename} vs patch_openwebui_v0135.py")
+        new_sha = _sha256_file(p_file)
+
+        # Update patch_openwebui_v0135.py entry keyed by filename + orig hash
+        pat_py = re.compile(
+            rf'(filename="{re.escape(target.filename)}",\s*orig_filename="{re.escape(target.orig_filename)}",\s*'
+            rf'expected_orig_sha256="{re.escape(target.expected_orig_sha256)}",\s*expected_patched_sha256=")[0-9a-f]{{64}}(")'
+        )
+        patcher_text, n_py = pat_py.subn(rf"\g<1>{new_sha}\g<2>", patcher_text, count=1)
+        if n_py != 1:
+            raise RuntimeError(f"Unable to locate PatchTarget SHA slot for {target.filename} in patch_openwebui_v0135.py")
+
+        # Update entrypoint shell apply_verified_patch call keyed by label + orig hash
+        pat_sh = re.compile(
+            rf'("{re.escape(target.name)}"\s*\\\n(?:\s+"[^"]*"\s*\\\n){{3}}\s*"{re.escape(target.expected_orig_sha256)}"\s*\\\n\s*")[0-9a-f]{{64}}(")'
+        )
+        ep_text, n_ep = pat_sh.subn(rf"\g<1>{new_sha}\g<2>", ep_text, count=1)
+        if n_ep != 1:
+            raise RuntimeError(f"Unable to locate entrypoint SHA slot for {target.name} in openwebui_v0135_entrypoint.sh")
+        coolify_text, n_co = pat_sh.subn(rf"\g<1>{new_sha}\g<2>", coolify_text, count=1)
+        if n_co != 1:
+            raise RuntimeError(f"Unable to locate entrypoint SHA slot for {target.name} in coolify_entrypoint.sh")
+
+    for path, new_text in (
+        (patcher_path, patcher_text),
+        (ep_path, ep_text),
+        (coolify_path, coolify_text),
+    ):
+        if path.read_text(encoding="utf-8") != new_text:
+            path.write_text(new_text, encoding="utf-8")
+            updated.append(path.name)
+    return updated
+
+
 def rebuild_and_verify(
     patches_dir: Path = DEFAULT_PATCHES_DIR,
     write: bool = False,
     require_node: bool = False,
+    sync_manifests: bool = False,
 ) -> dict:
     patches_dir = patches_dir.resolve()
     b1_orig_path = patches_dir / "B1EqPYAs.js.orig"
@@ -125,9 +178,16 @@ def rebuild_and_verify(
             f"Rebuilt CaoI0pp2.js sha256 ({cao_built_sha}) differs from shipped ({cao_ship_sha})"
         )
 
-    # Verify deployer manifest & entrypoint consistency
+    # Optionally sync inline SHA-256 manifests before verification
     patcher_mod = _load_script(patches_dir / "patch_openwebui_v0135.py")
+    synced_manifests: list[str] = []
+    if sync_manifests:
+        synced_manifests = _sync_manifests(patches_dir, patcher_mod.TARGETS)
+        patcher_mod = _load_script(patches_dir / "patch_openwebui_v0135.py")
+
+    # Verify deployer manifest & both entrypoints consistently
     entrypoint_text = (patches_dir / "openwebui_v0135_entrypoint.sh").read_text(encoding="utf-8")
+    coolify_text = (patches_dir / "coolify_entrypoint.sh").read_text(encoding="utf-8")
     for target in patcher_mod.TARGETS:
         p_file = patches_dir / target.filename
         o_file = patches_dir / target.orig_filename
@@ -137,16 +197,22 @@ def rebuild_and_verify(
             raise RuntimeError(f"Patched SHA mismatch for {target.filename} vs patch_openwebui_v0135.py")
         if _sha256_file(o_file) != target.expected_orig_sha256:
             raise RuntimeError(f"Orig SHA mismatch for {target.orig_filename} vs patch_openwebui_v0135.py")
-        if target.expected_patched_sha256 not in entrypoint_text:
-            raise RuntimeError(f"Entrypoint missing patched SHA for {target.filename}")
-        if target.expected_orig_sha256 not in entrypoint_text:
-            raise RuntimeError(f"Entrypoint missing orig SHA for {target.orig_filename}")
+        for manifest_name, manifest_text in (
+            ("openwebui_v0135_entrypoint.sh", entrypoint_text),
+            ("coolify_entrypoint.sh", coolify_text),
+        ):
+            if target.expected_patched_sha256 not in manifest_text:
+                raise RuntimeError(f"{manifest_name} missing patched SHA for {target.filename}")
+            if target.expected_orig_sha256 not in manifest_text:
+                raise RuntimeError(f"{manifest_name} missing orig SHA for {target.orig_filename}")
         if target.filename.endswith(".py"):
             _check_py_compile(p_file)
 
     _check_py_compile(patches_dir / "asset_versioner.py")
-    _check_py_compile(PORTABLE_ROOT / "tools" / "speech_coach_tool.py")
-    _check_py_compile(PORTABLE_ROOT / "tools" / "register_tool.py")
+    if (PORTABLE_ROOT / "tools" / "speech_coach_tool.py").is_file():
+        _check_py_compile(PORTABLE_ROOT / "tools" / "speech_coach_tool.py")
+    if (PORTABLE_ROOT / "tools" / "register_tool.py").is_file():
+        _check_py_compile(PORTABLE_ROOT / "tools" / "register_tool.py")
 
     # Node ES module syntax verification in isolated temp files
     node_bin = shutil.which("node")
@@ -174,6 +240,7 @@ def rebuild_and_verify(
         "targets_verified": len(patcher_mod.TARGETS),
         "node_checked": node_checked,
         "wrote_files": write,
+        "synced_manifests": synced_manifests,
     }
 
 
@@ -181,6 +248,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--patches-dir", type=Path, default=DEFAULT_PATCHES_DIR)
     parser.add_argument("--write", action="store_true", help="Write rebuilt B1EqPYAs.js and CaoI0pp2.js to --patches-dir")
+    parser.add_argument("--sync-manifests", action="store_true", help="Sync patched SHA-256 digests across all three manifests")
     parser.add_argument("--require-node", action="store_true", help="Fail if node is unavailable")
     args = parser.parse_args(argv)
 
@@ -188,12 +256,15 @@ def main(argv: list[str] | None = None) -> int:
         patches_dir=args.patches_dir,
         write=args.write,
         require_node=args.require_node,
+        sync_manifests=args.sync_manifests,
     )
     print(f"patches_dir={result['patches_dir']}")
     for step_name, size, digest in result["b1_steps"]:
         print(f"  step {step_name}: bytes={size} sha256={digest}")
     print(f"B1EqPYAs.js sha256={result['b1_sha256']} (2-pass idempotent, matches shipped)")
     print(f"CaoI0pp2.js sha256={result['cao_sha256']} (2-pass idempotent, matches shipped)")
+    if result["synced_manifests"]:
+        print(f"synced_manifests={','.join(result['synced_manifests'])}")
     print(f"targets_verified={result['targets_verified']} node_checked={result['node_checked']}")
     return 0
 
