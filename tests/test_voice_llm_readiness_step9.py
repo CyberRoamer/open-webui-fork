@@ -1203,6 +1203,157 @@ console.log("LOCK_NATIVE_WORKFLOW_OK");
             proto.command({"type": "bridge.audio_input_mode", "mode": "invalid"})
         cmd_tts = proto.command({"type": "bridge.tts_config", "tts_engine": "kokoro", "tts_voice": "af_heart", "language": "en", "enforce": True})
         self.assertEqual(cmd_tts, {"type": "session.update", "session": {"audio": {"output": {"engine": "kokoro", "voice": "af_heart", "language": "en", "enforce": True}}}})
+        cmd_tts_sp = proto.command({
+            "type": "bridge.tts_config",
+            "tts_engine": "kokoro",
+            "tts_voice": "af_heart",
+            "tts_speed": 1.35,
+            "tts_pitch": "auto",
+            "language": "en",
+            "enforce": True,
+        })
+        self.assertEqual(
+            cmd_tts_sp,
+            {"type": "session.update", "session": {"audio": {"output": {"engine": "kokoro", "voice": "af_heart", "speed": 1.35, "pitch": "auto", "language": "en", "enforce": True}}}},
+        )
+        with self.assertRaises(ValueError):
+            proto.command({"type": "bridge.tts_config", "tts_speed": 9.0})
+        with self.assertRaises(ValueError):
+            proto.command({"type": "bridge.tts_config", "tts_pitch": 0.1})
+
+    def test_native_audio_subtitle_updates_immediately_on_stt_completion(self):
+        b1_src = (PATCHES_V0135 / "B1EqPYAs.js").read_text(encoding="utf-8")
+        marker = "const _syncBgTx=()=>{"
+        idx = b1_src.find(marker)
+        self.assertGreater(idx, 0)
+        snippet = b1_src[idx:idx + 350]
+        self.assertIn("if(_bgDone&&!_bgCap)", snippet)
+        self.assertLess(snippet.find("_setCap(\"You\""), snippet.find("if(!_bgDone||!_bgU||_bgSent)return"))
+
+        node_bin = shutil.which("node")
+        self.assertIsNotNone(node_bin)
+        js_test = """
+import assert from "node:assert/strict";
+const caps = [];
+const events = [];
+let capRole = "You";
+const _setCap = (role, txt) => { capRole = role; caps.push([role, txt]); };
+const window = { dispatchEvent: (ev) => events.push(ev) };
+let _bgU="", _bgC="", _bgT="", _bgDone=false, _bgSent=false, _bgCap=false;
+const _syncBgTx = () => {
+  if (_bgDone && !_bgCap) {
+    _bgCap = true;
+    if (capRole === "You") _setCap("You", _bgT || "Voice audio (untranscribed)");
+  }
+  if (!_bgDone || !_bgU || _bgSent) return;
+  _bgSent = true;
+  const tx = _bgT || "[Voice audio — transcript unavailable]";
+  window.dispatchEvent({ detail: { userMessageId: _bgU, chatId: _bgC, text: tx } });
+};
+
+// STT finishes BEFORE U() returns userMessageId
+_bgT = "Hello Gateway";
+_bgDone = true;
+_syncBgTx();
+assert.deepEqual(caps, [["You", "Hello Gateway"]]);
+assert.equal(events.length, 0);
+
+// U() resolves later -> chat transcript updates cleanly without overwriting Assistant caption
+capRole = "Assistant";
+_bgU = "msg-1";
+_bgC = "chat-1";
+_syncBgTx();
+_syncBgTx();
+assert.equal(caps.length, 1);
+assert.equal(events.length, 1);
+assert.equal(events[0].detail.text, "Hello Gateway");
+console.log("SUBTITLE_SYNC_OK");
+"""
+        proc = subprocess.run([node_bin, "--input-type=module", "-e", js_test], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertIn("SUBTITLE_SYNC_OK", proc.stdout)
+
+    def test_tts_speed_and_pitch_gating_and_gateway_initial_values(self):
+        b1_src = (PATCHES_V0135 / "B1EqPYAs.js").read_text(encoding="utf-8")
+        self.assertIn('data-testid="call-tts-speed"', b1_src)
+        self.assertIn('data-testid="call-tts-pitch"', b1_src)
+        self.assertIn("window.__owuiSyncTtsTuningUi", b1_src)
+
+        sc_src = (PATCHES_V0135.parent.parent / "scripts" / "build_openwebui_v0135_speech_coach_patch.py").read_text(encoding="utf-8")
+        self.assertIn("window.__owuiGetActiveTtsConfig", sc_src)
+        self.assertIn("activeTts?.speed", sc_src)
+        self.assertIn("activeTts?.pitch", sc_src)
+
+        node_bin = shutil.which("node")
+        self.assertIsNotNone(node_bin)
+        js_test = f"""
+import assert from "node:assert/strict";
+globalThis.window = globalThis;
+globalThis.localStorage = {{}};
+globalThis.document = {{}};
+{s9.VOICE_LLM_HELPER_JS}
+
+const caps = {{
+  active_tts_preset: "custom-tts",
+  default_tts_preset: "default-tts",
+  tts_engines: [
+    {{ engine_name: "piper", display_name: "Piper", supported_languages: ["en"], features: {{ speed_control: true, pitch_control: false }} }},
+    {{ engine_name: "qwen3_tts", display_name: "Qwen3", supported_languages: ["en"], features: {{ speed_control: true, pitch_control: true }} }}
+  ],
+  tts_voices: [
+    {{ id: "en_US-lessac-medium", name: "Lessac", engine: "piper", language: "en", speed: 0.9 }},
+    {{ id: "qwen-v1", name: "Qwen V1", engine: "qwen3_tts", language: "en", speed: 1.05, pitch: 1.15 }}
+  ],
+  tts_presets: [
+    {{
+      id: "custom-tts",
+      display_name: "Custom TTS",
+      pinned_engine: "piper",
+      default_voice: "en_US-lessac-medium",
+      speed: 1.2,
+      supported_engines: ["piper"],
+      supported_languages: ["en"],
+      language_routes: {{ en: {{ primary_engine: "piper", primary_voice: "en_US-lessac-medium", primary_speed: 1.3 }} }}
+    }},
+    {{
+      id: "default-tts",
+      display_name: "Default TTS",
+      pinned_engine: "piper",
+      default_voice: "en_US-lessac-medium",
+      speed: 1.0,
+      supported_engines: ["piper"],
+      supported_languages: ["en"],
+      language_routes: {{}}
+    }}
+  ]
+}};
+
+const m1 = window.__owuiGetTtsCascadeMeta(caps, {{ preset: "custom-tts", language: "en", voice: "en_US-lessac-medium" }}, []);
+assert.equal(m1.allowSpeed, true);
+assert.equal(m1.allowPitch, false);
+assert.equal(m1.defaultSpeed, 1.3);
+assert.equal(m1.defaultPitch, null);
+
+const m2 = window.__owuiGetTtsCascadeMeta(caps, {{ engine: "qwen3_tts", language: "en", voice: "qwen-v1" }}, []);
+assert.equal(m2.allowSpeed, true);
+assert.equal(m2.allowPitch, true);
+assert.equal(m2.defaultSpeed, 1.2);
+assert.equal(m2.defaultPitch, 1.15);
+assert.notEqual(m1.comboKey, m2.comboKey);
+
+// When Active and Default presets leave speed unset, Voices fallback supplies defaultSpeed
+const capsVoicesFallback = {{
+  ...caps,
+  tts_presets: caps.tts_presets.map(p => ({{ ...p, speed: null, pitch: null, language_routes: {{}} }}))
+}};
+const m3 = window.__owuiGetTtsCascadeMeta(capsVoicesFallback, {{ engine: "qwen3_tts", language: "en", voice: "qwen-v1" }}, []);
+assert.equal(m3.defaultSpeed, 1.05);
+assert.equal(m3.defaultPitch, 1.15);
+console.log("TTS_TUNING_HELPER_OK");
+"""
+        proc = subprocess.run([node_bin, "--input-type=module", "-e", js_test], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertIn("TTS_TUNING_HELPER_OK", proc.stdout)
 
 
 if __name__ == "__main__":

@@ -361,7 +361,7 @@ class CallProtocol:
             (kind == 'bridge.tts_language' and set(event) <= {'type', 'language', 'enforce'})
             or (
                 kind == 'bridge.tts_config'
-                and set(event) <= {'type', 'tts_preset', 'tts_engine', 'tts_voice', 'language', 'enforce'}
+                and set(event) <= {'type', 'tts_preset', 'tts_engine', 'tts_voice', 'language', 'enforce', 'tts_speed', 'tts_pitch'}
             )
         ):
             out_cfg = {}
@@ -391,6 +391,34 @@ class CallProtocol:
                         out_cfg['voice'] = v_val
                     else:
                         raise ValueError('Invalid TTS voice')
+                if 'tts_speed' in event:
+                    sp_raw = event.get('tts_speed')
+                    if sp_raw is None or (isinstance(sp_raw, str) and sp_raw.strip().lower() in {'', 'auto', 'default'}):
+                        out_cfg['speed'] = 'auto'
+                    else:
+                        if isinstance(sp_raw, bool):
+                            raise ValueError('Invalid TTS speed')
+                        try:
+                            sp_val = float(sp_raw)
+                        except (TypeError, ValueError):
+                            raise ValueError('Invalid TTS speed')
+                        if not (0.25 <= sp_val <= 4.0):
+                            raise ValueError('Invalid TTS speed')
+                        out_cfg['speed'] = round(sp_val, 3)
+                if 'tts_pitch' in event:
+                    pt_raw = event.get('tts_pitch')
+                    if pt_raw is None or (isinstance(pt_raw, str) and pt_raw.strip().lower() in {'', 'auto', 'default'}):
+                        out_cfg['pitch'] = 'auto'
+                    else:
+                        if isinstance(pt_raw, bool):
+                            raise ValueError('Invalid TTS pitch')
+                        try:
+                            pt_val = float(pt_raw)
+                        except (TypeError, ValueError):
+                            raise ValueError('Invalid TTS pitch')
+                        if not (0.5 <= pt_val <= 2.0):
+                            raise ValueError('Invalid TTS pitch')
+                        out_cfg['pitch'] = round(pt_val, 3)
             if kind == 'bridge.tts_language' or 'language' in event:
                 out_cfg['language'] = _norm_lang_code(event.get('language'), 'Invalid TTS language code')
             if 'enforce' in event:
@@ -1679,6 +1707,34 @@ async def realtime_call(ws: WebSocket):
             else:
                 raise ValueError('Invalid TTS voice')
 
+        raw_tts_speed = auth.get('tts_speed')
+        tts_speed_val = None
+        if 'tts_speed' in auth and raw_tts_speed is not None:
+            if not (isinstance(raw_tts_speed, str) and raw_tts_speed.strip().lower() in {'', 'auto', 'default'}):
+                if isinstance(raw_tts_speed, bool):
+                    raise ValueError('Invalid TTS speed')
+                try:
+                    sp_f = float(raw_tts_speed)
+                except (TypeError, ValueError):
+                    raise ValueError('Invalid TTS speed')
+                if not (0.25 <= sp_f <= 4.0):
+                    raise ValueError('Invalid TTS speed')
+                tts_speed_val = round(sp_f, 3)
+
+        raw_tts_pitch = auth.get('tts_pitch')
+        tts_pitch_val = None
+        if 'tts_pitch' in auth and raw_tts_pitch is not None:
+            if not (isinstance(raw_tts_pitch, str) and raw_tts_pitch.strip().lower() in {'', 'auto', 'default'}):
+                if isinstance(raw_tts_pitch, bool):
+                    raise ValueError('Invalid TTS pitch')
+                try:
+                    pt_f = float(raw_tts_pitch)
+                except (TypeError, ValueError):
+                    raise ValueError('Invalid TTS pitch')
+                if not (0.5 <= pt_f <= 2.0):
+                    raise ValueError('Invalid TTS pitch')
+                tts_pitch_val = round(pt_f, 3)
+
         raw_stt_model = str(auth.get('stt_model') or ws.headers.get('x-stt-model') or '').strip()
         stt_model = raw_stt_model if (raw_stt_model and _STT_MODEL_RE.fullmatch(raw_stt_model)) else None
         raw_audio_in_mode = str(auth.get('audio_input_mode') or ws.headers.get('x-audio-input-mode') or '').strip().lower()
@@ -1857,6 +1913,8 @@ async def realtime_call(ws: WebSocket):
                         'enforce': tts_enforce,
                         **({'preset': tts_preset} if tts_preset else {}),
                         **({'engine': tts_engine} if tts_engine else {}),
+                        **({'speed': tts_speed_val} if tts_speed_val is not None else {}),
+                        **({'pitch': tts_pitch_val} if tts_pitch_val is not None else {}),
                     },
                 },
                 'tools': session_tools,

@@ -227,10 +227,21 @@ if (typeof window !== "undefined" && !window.__speech_coach_initialized) {
                 const tText = localStorage.getItem("speech_coach_practice_target") || "The weather is very warm today.";
                 const tLang = localStorage.getItem("speech_coach_target_lang") || "en";
                 try {
+                    const activeTts = typeof window.__owuiGetActiveTtsConfig === "function" ? window.__owuiGetActiveTtsConfig() : null;
+                    const reqBody = {
+                        input: tText,
+                        model: activeTts?.model || "tts-1",
+                        voice: activeTts?.voice || ((activeTts?.engine || (activeTts?.model && activeTts.model !== "tts-1")) ? "auto" : "alloy"),
+                        ...(activeTts?.engine ? { engine: activeTts.engine } : {}),
+                        ...(tLang ? { language: tLang } : (activeTts?.language ? { language: activeTts.language } : {})),
+                        ...(activeTts?.enforce_language && tLang ? { enforce_language: true } : {}),
+                        ...(activeTts?.speed != null ? { speed: activeTts.speed } : {}),
+                        ...(activeTts?.pitch != null ? { pitch: activeTts.pitch } : {})
+                    };
                     const resp = await fetch("/api/v1/audio/speech", {
                         method: "POST",
                         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + localStorage.token },
-                        body: JSON.stringify({ input: tText, model: "tts-1", language: tLang, voice: "alloy" })
+                        body: JSON.stringify(reqBody)
                     });
                     if (resp.ok) {
                         const blob = await resp.blob();
