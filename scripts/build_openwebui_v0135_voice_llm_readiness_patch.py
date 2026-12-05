@@ -372,7 +372,7 @@ VOICE_LLM_HELPER_JS = (
     'const ratio=dec.sampleRate/tgtSr;let p0=44;for(let i=0;i<lenOut;i++){const si=Math.min(ch0.length-1,Math.floor(i*ratio)),s=Math.max(-1,Math.min(1,ch0[si]||0));dv.setInt16(p0,s<0?s*32768:s*32767,!0);p0+=2}ab=buf}finally{try{await ctx.close()}catch{}}}'
     'if(!ab||ab.byteLength>192e4)return null;const u8=new Uint8Array(ab);let bin="";'
     'for(let i=0;i<u8.length;i+=8192)bin+=String.fromCharCode(...u8.subarray(i,i+8192));'
-    'const res={data:btoa(bin),format:"wav"};window.__owuiPendingVoiceInputAudio=res;return res}catch{window.__owuiPendingVoiceInputAudio=null;return null}};'
+    'const res={data:btoa(bin),format:"wav"};window.__owuiPendingVoiceInputAudio=res;const wavBlob=typeof Blob<"u"?new Blob([ab],{type:"audio/wav"}):null;return{...res,wavBlob}}catch{window.__owuiPendingVoiceInputAudio=null;return null}};'
     "})();"
 )
 
@@ -1078,8 +1078,9 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         'const _stagedRaw=await window.__owuiStageVoiceInputAudio?.(vt,_actLlm);'
         'if(_stagedRaw){'
         '_setCap("You","\\u{1F399}\\uFE0F Voice message");r(_srvBusy,!0),r(_hasSpoken,!1);'
+        'const _sttFile=_stagedRaw.wavBlob?bp(_stagedRaw.wavBlob,"recording.wav"):xt;'
         'let _bgU="",_bgC="",_bgT="",_bgDone=!1;const _syncBgTx=()=>{if(!_bgDone||!_bgU)return;const tx=_bgT||"[Voice audio — transcript unavailable]";if(e(_capRole)==="You")_setCap("You",_bgT||"Voice audio (untranscribed)");window.dispatchEvent(new CustomEvent("owui:voice-transcript-update",{detail:{userMessageId:_bgU,chatId:_bgC,text:tx}}))};'
-        '(_scOn&&window.__owuiTranscribeCoach?window.__owuiTranscribeCoach(localStorage.token,xt,_sttLang,_sttEnf,_sttMod):_owuiTranscribeStd(localStorage.token,xt,_sttLang,_sttEnf,_sttMod)).then(qRes=>{_bgT=String(qRes?.text||"").trim();_bgDone=!0;_syncBgTx()}).catch(()=>{_bgT="";_bgDone=!0;_syncBgTx()});'
+        '(_scOn&&window.__owuiTranscribeCoach?window.__owuiTranscribeCoach(localStorage.token,_sttFile,_sttLang,_sttEnf,_sttMod):_owuiTranscribeStd(localStorage.token,_sttFile,_sttLang,_sttEnf,_sttMod)).then(qRes=>{_bgT=String(qRes?.text||"").trim();_bgDone=!0;_syncBgTx()}).catch(()=>{_bgT="";_bgDone=!0;_syncBgTx()});'
         'try{const pt=await U()("\\u{1F399}\\uFE0F Voice message",{_raw:!0});if(!pt||pt.status!=="submitted"){window.__owuiConsumeVoiceInputAudio?.();r(_srvBusy,!1)}else if(pt.userMessageId){_bgU=pt.userMessageId;_bgC=pt.chatId||"";_syncBgTx()}}catch(err){window.__owuiConsumeVoiceInputAudio?.();r(_srvBusy,!1);throw err}'
         'return}}'
         'const Qe=await(_scOn&&window.__owuiTranscribeCoach?window.__owuiTranscribeCoach(localStorage.token,xt,_sttLang,_sttEnf,_sttMod):_owuiTranscribeStd(localStorage.token,xt,_sttLang,_sttEnf,_sttMod)).catch(pt=>(Nt.error(`${pt}`),null));if(Qe&&(Qe.text,Qe.text!=="")){_setCap("You",Qe.text);if(_auCur()){if(e(_auSub)||e(_auVoiceSt)==="submitting"||e(_auVoiceSt)==="cancelling_topic")return;await _auHandleVoiceAnswer(Qe.text);return}if(_auBlk())return;r(_srvBusy,!0),r(_hasSpoken,!1);_useNativeAudio&&await window.__owuiStageVoiceInputAudio?.(vt,_actLlm);try{const pt=await U()(window.__owuiFormatCoachPrompt?window.__owuiFormatCoachPrompt(Qe):Qe.text,{_raw:!0});if(!pt||pt.status!=="submitted"){window.__owuiConsumeVoiceInputAudio?.();r(_srvBusy,!1)}}catch(err){window.__owuiConsumeVoiceInputAudio?.();r(_srvBusy,!1);throw err}}',

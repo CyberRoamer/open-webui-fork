@@ -1066,6 +1066,9 @@ window.__owuiVoiceLlmSnap = {{
     {{ id: "glm-4.7-flash-q4_k_m", name: "GLM 4.7 Flash", raw_audio_input: false }},
   ]
 }};
+globalThis.Blob = class FakeBlob {{
+  constructor(parts, opts) {{ this.parts = parts; this.type = opts?.type || ""; this.size = parts?.[0]?.byteLength || 0; }}
+}};
 const bytes = new Uint8Array(200);
 const wavBlob = {{
   size: bytes.byteLength,
@@ -1084,6 +1087,8 @@ console.log(JSON.stringify({{
   consumedEmpty,
   omniFormat: consumedOmni?.format,
   omniHasData: Boolean(consumedOmni?.data && consumedOmni.data.length > 0),
+  omniHasWavBlob: Boolean(omniStaged?.wavBlob && omniStaged.wavBlob.type === "audio/wav"),
+  consumedOmitsWavBlob: consumedOmni?.wavBlob === undefined,
   consumedSecond,
   stagedMatch: omniStaged?.data === consumedOmni?.data,
 }}));
@@ -1097,8 +1102,12 @@ console.log(JSON.stringify({{
         self.assertIsNone(data["consumedEmpty"])
         self.assertEqual(data["omniFormat"], "wav")
         self.assertTrue(data["omniHasData"])
+        self.assertTrue(data["omniHasWavBlob"])
+        self.assertTrue(data["consumedOmitsWavBlob"])
         self.assertTrue(data["stagedMatch"])
         self.assertIsNone(data["consumedSecond"])
+        b1_txt = (PATCHES_V0135 / "B1EqPYAs.js").read_text(encoding="utf-8")
+        self.assertIn('const _sttFile=_stagedRaw.wavBlob?bp(_stagedRaw.wavBlob,"recording.wav"):xt;', b1_txt)
 
     def test_lock_and_native_audio_workflow_helpers_and_realtime_commands(self):
         node_bin = shutil.which("node")
