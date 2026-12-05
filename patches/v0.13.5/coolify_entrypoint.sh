@@ -171,7 +171,7 @@ apply_verified_patch \
   "${APP_DIR}/build/_app/immutable/chunks/B1EqPYAs.js.orig" \
   "${PATCH_DIR}/B1EqPYAs.js" \
   "29d6b2a2e76eff38c3bd7602c006459ed8d19c405eeaa06b28da52b81347e31c" \
-  "ddafb2bbed1e94340cffcf2fe6fb55e076cbfc5e6634740b9a6d30f2d7ec126c"
+  "d131783038aee64d2d58b56eccbcf24889661d9ecd76e8f380eb5e87f3ce6416"
 
 apply_verified_patch \
   "CaoI0pp2.js" \
@@ -203,7 +203,7 @@ apply_verified_patch \
   "${APP_DIR}/backend/open_webui/utils/middleware.py.orig" \
   "${PATCH_DIR}/middleware.py" \
   "919b4dc69c6356d65ed1198467710f00933de3b08825f5c5b96a5f3d5f066f7d" \
-  "d5bc52b88102384655fcc4051e97cfd7a1e1c14b3935a290bc36de9537e705d3"
+  "2ac70914341fc06743b22686fbd4a89d74748883b960782cfe76929c8167ffbf"
 
 apply_verified_patch \
   "headers.py" \
@@ -227,7 +227,7 @@ apply_verified_patch \
   "${APP_DIR}/backend/open_webui/routers/audio/realtime.py.orig" \
   "${PATCH_DIR}/audio_realtime.py" \
   "0226a1501401e08804c3501474de847e454d12f98ae938eb83cfc678e1b4a830" \
-  "82ddb17d675a95a176c640e43e74801ef8b1f362c7ede3471a1b4f1a739aff22"
+  "1cba0461a183158d5daa57aa4664a9080918852f12eba91071e2997f4a646c2c"
 
 if [[ -f "${PATCH_DIR}/asset_versioner.py" ]]; then
   python3 "${PATCH_DIR}/asset_versioner.py" --build-dir "${APP_DIR}/build" --seeds B1EqPYAs.js CaoI0pp2.js

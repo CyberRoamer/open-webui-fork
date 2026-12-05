@@ -540,7 +540,6 @@ def apply_patch(content: str) -> str:
         'const resumed=typeof out==="object"&&out!==null&&"resumed"in out?Boolean(out.resumed):!0;'
         'if(_auActiveTurn?.seq===seq&&!turn.finishedEarly&&resumed&&d()&&!e(xe)&&!_auCur()){r(_auRes,!0),r(_srvBusy,!0),r(_auVoiceSt,"resuming")}else if(_auActiveTurn?.seq===seq){_auActiveTurn=null;r(_auVoiceSt,"idle")}return!0}'
         'catch{if(_auActiveTurn?.seq===seq)_auActiveTurn=null;r(_auKey,e(_auKey)+1);return!1}finally{r(_auSub,!1)}};'
-        'typeof window<"u"&&(window.__owuiSetSttLanguage=_setSttLang);'
     )
     content = _replace_once(content, old_g4_au_actual, new_g4_au, "Enhance G4 ask_user & STT helpers")
 

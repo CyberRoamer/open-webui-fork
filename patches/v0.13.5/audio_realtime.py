@@ -326,16 +326,19 @@ class CallProtocol:
             self.synced_prefix_items = canonical_prefix
             self.context_revision += 1
             return items
+        def _norm_lang_code(raw_val: object, err_msg: str) -> str:
+            raw = str(raw_val or '').strip().lower()
+            if not raw or raw in {'auto', 'detect', 'automatic'}:
+                return 'auto'
+            if _STT_LANG_RE.fullmatch(raw):
+                return raw
+            raise ValueError(err_msg)
+
         if kind == 'bridge.stt_language' and set(event) <= {'type', 'language', 'enforce'}:
-            raw_lang = str(event.get('language') or '').strip().lower()
-            if not raw_lang or raw_lang in {'auto', 'detect', 'automatic'}:
-                tx = {'model': self.transcription_model, 'language': 'auto'}
-            elif _STT_LANG_RE.fullmatch(raw_lang):
-                tx = {'model': self.transcription_model, 'language': raw_lang}
-            else:
-                raise ValueError('Invalid STT language code')
+            stt_lang = _norm_lang_code(event.get('language'), 'Invalid STT language code')
+            tx = {'model': self.transcription_model, 'language': stt_lang}
             if 'enforce' in event:
-                tx['enforce'] = bool(event.get('enforce')) and tx['language'] != 'auto'
+                tx['enforce'] = bool(event.get('enforce')) and stt_lang != 'auto'
             return {
                 'type': 'session.update',
                 'session': {'audio': {'input': {'transcription': tx}}},
@@ -354,59 +357,44 @@ class CallProtocol:
                 'type': 'session.update',
                 'session': {'audio': {'input': {'transcription': {'model': tx_model}}}},
             }
-        if kind == 'bridge.tts_language' and set(event) <= {'type', 'language', 'enforce'}:
-            raw_lang = str(event.get('language') or '').strip().lower()
-            if not raw_lang or raw_lang in {'auto', 'detect', 'automatic'}:
-                tts_lang = 'auto'
-            elif _STT_LANG_RE.fullmatch(raw_lang):
-                tts_lang = raw_lang
-            else:
-                raise ValueError('Invalid TTS language code')
-            out_cfg = {'language': tts_lang}
-            if 'enforce' in event:
-                out_cfg['enforce'] = bool(event.get('enforce')) and tts_lang != 'auto'
-            return {
-                'type': 'session.update',
-                'session': {'audio': {'output': out_cfg}},
-            }
-        if kind == 'bridge.tts_config' and set(event) <= {'type', 'tts_preset', 'tts_engine', 'tts_voice', 'language', 'enforce'}:
+        if (
+            (kind == 'bridge.tts_language' and set(event) <= {'type', 'language', 'enforce'})
+            or (
+                kind == 'bridge.tts_config'
+                and set(event) <= {'type', 'tts_preset', 'tts_engine', 'tts_voice', 'language', 'enforce'}
+            )
+        ):
             out_cfg = {}
-            if 'tts_preset' in event:
-                p_val = str(event.get('tts_preset') or '').strip()
-                if not p_val or p_val.lower() in {'auto', 'default'}:
-                    out_cfg['preset'] = 'auto'
-                elif _VOICE_MODEL_RE.fullmatch(p_val):
-                    out_cfg['preset'] = p_val
-                else:
-                    raise ValueError('Invalid TTS preset')
-            if 'tts_engine' in event:
-                e_val = str(event.get('tts_engine') or '').strip().lower()
-                if not e_val or e_val in {'auto', 'default'}:
-                    out_cfg['engine'] = 'auto'
-                elif _TTS_ENGINE_RE.fullmatch(e_val):
-                    out_cfg['engine'] = e_val
-                else:
-                    raise ValueError('Invalid TTS engine')
-            if 'tts_voice' in event:
-                v_raw = event.get('tts_voice')
-                v_val = str(v_raw or '').strip() if v_raw is not None else ''
-                if not v_val or v_val.lower() in {'auto', 'default'}:
-                    out_cfg['voice'] = 'auto'
-                elif _TTS_VOICE_RE.fullmatch(v_val):
-                    out_cfg['voice'] = v_val
-                else:
-                    raise ValueError('Invalid TTS voice')
-            if 'language' in event:
-                l_val = str(event.get('language') or '').strip().lower()
-                if not l_val or l_val in {'auto', 'detect', 'automatic'}:
-                    out_cfg['language'] = 'auto'
-                elif _STT_LANG_RE.fullmatch(l_val):
-                    out_cfg['language'] = l_val
-                else:
-                    raise ValueError('Invalid TTS language code')
+            if kind == 'bridge.tts_config':
+                if 'tts_preset' in event:
+                    p_val = str(event.get('tts_preset') or '').strip()
+                    if not p_val or p_val.lower() in {'auto', 'default'}:
+                        out_cfg['preset'] = 'auto'
+                    elif _VOICE_MODEL_RE.fullmatch(p_val):
+                        out_cfg['preset'] = p_val
+                    else:
+                        raise ValueError('Invalid TTS preset')
+                if 'tts_engine' in event:
+                    e_val = str(event.get('tts_engine') or '').strip().lower()
+                    if not e_val or e_val in {'auto', 'default'}:
+                        out_cfg['engine'] = 'auto'
+                    elif _TTS_ENGINE_RE.fullmatch(e_val):
+                        out_cfg['engine'] = e_val
+                    else:
+                        raise ValueError('Invalid TTS engine')
+                if 'tts_voice' in event:
+                    v_raw = event.get('tts_voice')
+                    v_val = str(v_raw or '').strip() if v_raw is not None else ''
+                    if not v_val or v_val.lower() in {'auto', 'default'}:
+                        out_cfg['voice'] = 'auto'
+                    elif _TTS_VOICE_RE.fullmatch(v_val):
+                        out_cfg['voice'] = v_val
+                    else:
+                        raise ValueError('Invalid TTS voice')
+            if kind == 'bridge.tts_language' or 'language' in event:
+                out_cfg['language'] = _norm_lang_code(event.get('language'), 'Invalid TTS language code')
             if 'enforce' in event:
-                eff_l = out_cfg.get('language', '')
-                out_cfg['enforce'] = bool(event.get('enforce')) and bool(eff_l) and eff_l != 'auto'
+                out_cfg['enforce'] = bool(event.get('enforce')) and out_cfg.get('language') != 'auto'
             if not out_cfg:
                 return []
             return {

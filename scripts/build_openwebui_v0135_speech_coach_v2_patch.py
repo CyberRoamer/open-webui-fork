@@ -33,6 +33,7 @@ DEFAULT_PATH = (
 )
 
 V1_RUNTIME_END_ANCHOR = "    setInterval(() => {\n        const overlay = document.querySelector(\".max-w-lg.w-full\");\n        const isBridge = Boolean(document.querySelector(\".bridge-call\"));\n        if (overlay && !isBridge && !document.getElementById(\"speech-coach-live-container\")) {\n            window.__initSpeechCoachUI();\n        } else if ((!overlay || isBridge) && document.getElementById(\"speech-coach-live-container\")) {\n            window.__cleanupSpeechCoachUI();\n        }\n    }, 400);\n}"
+V2_RUNTIME_END_ANCHOR = "    window.__owuiSyncCoachOverlayState = function() {\n        const overlay = document.querySelector(\".max-w-lg.w-full\");\n        const isBridge = Boolean(document.querySelector(\".bridge-call\"));\n        if (overlay && !isBridge && !document.getElementById(\"speech-coach-live-container\")) {\n            window.__initSpeechCoachUI();\n        } else if ((!overlay || isBridge) && document.getElementById(\"speech-coach-live-container\")) {\n            window.__cleanupSpeechCoachUI();\n        }\n    };\n}"
 
 SPEECH_COACH_V2_RUNTIME_JS = r"""/*OWUI_SPEECH_COACH_V1*/
 /*OWUI_SPEECH_COACH_V2*/
@@ -723,10 +724,20 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
                 const defaultSents = window.__speech_coach_practice_sentences[tLang] || window.__speech_coach_practice_sentences.en;
                 const tText = localStorage.getItem("speech_coach_practice_target") || defaultSents[0];
                 try {
+                    const activeTts = (typeof window.__owuiGetActiveTtsConfig === "function" ? window.__owuiGetActiveTtsConfig() : null) || {};
+                    const ttsLang = String(activeTts.language || tLang || "").trim();
+                    const ttsPayload = {
+                        input: tText,
+                        model: activeTts.model || "tts-1",
+                        ...(activeTts.engine ? { engine: activeTts.engine } : {}),
+                        ...(ttsLang ? { language: ttsLang } : {}),
+                        ...(ttsLang && activeTts.enforce_language ? { enforce_language: true } : {}),
+                        voice: activeTts.voice || "alloy"
+                    };
                     const resp = await fetch("/api/v1/audio/speech", {
                         method: "POST",
                         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + localStorage.token },
-                        body: JSON.stringify({ input: tText, model: "tts-1", language: tLang, voice: "alloy" })
+                        body: JSON.stringify(ttsPayload)
                     });
                     if (resp.ok) {
                         const blob = await resp.blob();
@@ -1011,7 +1022,7 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
         return result.text;
     };
 
-    setInterval(() => {
+    window.__owuiSyncCoachOverlayState = function() {
         const overlay = document.querySelector(".max-w-lg.w-full");
         const isBridge = Boolean(document.querySelector(".bridge-call"));
         if (overlay && !isBridge && !document.getElementById("speech-coach-live-container")) {
@@ -1019,7 +1030,7 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
         } else if ((!overlay || isBridge) && document.getElementById("speech-coach-live-container")) {
             window.__cleanupSpeechCoachUI();
         }
-    }, 400);
+    };
 }"""
 
 
@@ -1033,7 +1044,8 @@ def _replace_once(content: str, target: str, replacement: str, label: str) -> st
 def apply_speech_coach_v2_patch(content: str) -> str:
     if PATCH_MARKER in content:
         v1_start = content.index(V1_MARKER)
-        v1_end_idx = content.index(V1_RUNTIME_END_ANCHOR, v1_start) + len(V1_RUNTIME_END_ANCHOR)
+        end_anchor = V2_RUNTIME_END_ANCHOR if V2_RUNTIME_END_ANCHOR in content[v1_start:] else V1_RUNTIME_END_ANCHOR
+        v1_end_idx = content.index(end_anchor, v1_start) + len(end_anchor)
         if content[v1_start:v1_end_idx] == SPEECH_COACH_V2_RUNTIME_JS:
             return content
         return content[:v1_start] + SPEECH_COACH_V2_RUNTIME_JS + content[v1_end_idx:]
@@ -1068,6 +1080,11 @@ def apply_speech_coach_v2_patch(content: str) -> str:
     old_chat_switch = 'const a0=ue();a0!==_auPrevChat&&(_auPrevChat=a0,_auClr(),r(_auKey,0))'
     new_chat_switch = 'const a0=ue();a0!==_auPrevChat&&(_auPrevChat&&(window.__owuiPendingCoachTelemetry=null),_auPrevChat=a0,_auClr(),r(_auKey,0))'
     content = _replace_once(content, old_chat_switch, new_chat_switch, "G4 clear pending coach telemetry on chat switch")
+
+    # 3b. Event-driven CallOverlay mount/unmount synchronization (replaces 400ms setInterval polling)
+    old_d_effect = 'J(()=>d(),()=>{d()||_auClr()}),'
+    new_d_effect = 'J(()=>d(),()=>{d()?queueMicrotask(()=>window.__owuiSyncCoachOverlayState?.()):(_auClr(),window.__cleanupSpeechCoachUI?.())}),'
+    content = _replace_once(content, old_d_effect, new_d_effect, "G4 d() event-driven Speech Coach mount/cleanup")
 
     # 4. Attach features.speech_coach in Bm() when Standard CallOverlay is active
     old_bm = (

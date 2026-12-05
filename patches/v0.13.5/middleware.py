@@ -3248,6 +3248,40 @@ async def process_chat_payload(request, form_data, user, metadata, model):
         )
     metadata['initial_output'] = initial_output
 
+    _VOICE_PLACEHOLDER_TEXT = '🎙️ Voice message'
+    _FALLBACK_UNTRANSCRIBED_VOICE_NOTE = '[Earlier spoken voice turn — transcription unavailable]'
+
+    def _strip_voice_placeholder_from_text(raw_txt: str) -> str:
+        lines = [ln for ln in str(raw_txt).splitlines() if ln.strip() != _VOICE_PLACEHOLDER_TEXT]
+        return '\n'.join(lines).replace(_VOICE_PLACEHOLDER_TEXT, '').strip()
+
+    if isinstance(form_data.get('messages'), list):
+        _last_user_idx = max(
+            (i for i, m in enumerate(form_data['messages']) if isinstance(m, dict) and m.get('role') == 'user'),
+            default=-1,
+        )
+        for _h_idx, _h_msg in enumerate(form_data['messages']):
+            if not isinstance(_h_msg, dict) or _h_msg.get('role') != 'user':
+                continue
+            _h_content = _h_msg.get('content')
+            if isinstance(_h_content, str) and _h_content.strip() == _VOICE_PLACEHOLDER_TEXT:
+                # Avoid leaking raw placeholder text from earlier turns where background STT failed.
+                if not (voice_input_audio and _h_idx == _last_user_idx):
+                    _h_msg['content'] = _FALLBACK_UNTRANSCRIBED_VOICE_NOTE
+            elif isinstance(_h_content, list):
+                _has_audio = any(isinstance(p, dict) and p.get('type') == 'input_audio' for p in _h_content)
+                if not _has_audio and not (voice_input_audio and _h_idx == _last_user_idx):
+                    _non_ph = [
+                        p for p in _h_content
+                        if not (
+                            isinstance(p, dict)
+                            and p.get('type') == 'text'
+                            and str(p.get('text') or '').strip() == _VOICE_PLACEHOLDER_TEXT
+                        )
+                    ]
+                    if len(_non_ph) != len(_h_content):
+                        _h_msg['content'] = _non_ph or [{'type': 'text', 'text': _FALLBACK_UNTRANSCRIBED_VOICE_NOTE}]
+
     if (
         isinstance(voice_input_audio, dict)
         and isinstance(voice_input_audio.get('data'), str)
@@ -3261,17 +3295,22 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                 if isinstance(_msg, dict) and _msg.get('role') == 'user':
                     _cur_content = _msg.get('content')
                     _kept_parts = []
+                    _preserve_rag_text = bool(sources and not RAG_SYSTEM_CONTEXT)
                     if isinstance(_cur_content, list):
                         for _part in _cur_content:
                             if not isinstance(_part, dict):
                                 continue
                             if _part.get('type') == 'text':
-                                if sources and str(_part.get('text') or '').strip():
-                                    _kept_parts.append(_part)
+                                if _preserve_rag_text:
+                                    _clean_t = _strip_voice_placeholder_from_text(_part.get('text') or '')
+                                    if _clean_t:
+                                        _kept_parts.append({**_part, 'text': _clean_t})
                             elif _part.get('type') != 'input_audio':
                                 _kept_parts.append(_part)
-                    elif isinstance(_cur_content, str) and sources and _cur_content.strip():
-                        _kept_parts.append({'type': 'text', 'text': _cur_content})
+                    elif isinstance(_cur_content, str) and _preserve_rag_text:
+                        _clean_t = _strip_voice_placeholder_from_text(_cur_content)
+                        if _clean_t:
+                            _kept_parts.append({'type': 'text', 'text': _clean_t})
                     _msg['content'] = [
                         *_kept_parts,
                         {'type': 'input_audio', 'input_audio': {'data': _va_b64, 'format': _va_fmt}},

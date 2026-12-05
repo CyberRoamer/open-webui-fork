@@ -492,7 +492,8 @@ console.log("STEP9_NODE_OK");
         self.assertNotIn("langBtn.onclick", sc2_src)
         self.assertIn('<span id="speech-coach-lang-btn"', sc2_src)
         rt_js = sc2.SPEECH_COACH_V2_RUNTIME_JS
-        rt_js = rt_js[:rt_js.rindex("    setInterval(() => {")] + "\n}"
+        self.assertNotIn("setInterval(", rt_js)
+        self.assertIn("window.__owuiSyncCoachOverlayState", rt_js)
         node_bin = shutil.which("node")
         if not node_bin:
             self.skipTest("node binary required")
@@ -951,6 +952,100 @@ console.log("COACH_LANG_NODE_OK");
         self.assertIn("if(_wasRec){r(z,!1);Ie=!0;r(D,!0);te&&te.state===\"recording\"&&te.stop()}", b1_src)
         self.assertIn('this.muted&&(this.send({type:this.connected?"input_audio_buffer.commit":"input_audio_buffer.clear"}),this.flush())', b1_src)
         self.assertNotIn('!e(fe)&&e(gt)&&(r(gt,!1),e(D)&&r(D,!1))', b1_src)
+        self.assertNotIn("let gt=u(!1);", b1_src)
+        self.assertNotIn("window.__owuiResolveDefaultSttModel", b1_src)
+        self.assertNotIn("window.__owuiFillLangSelect", b1_src)
+        self.assertNotIn("window.__owuiSetSttLanguage", b1_src)
+        self.assertNotIn("window.__owuiVoiceLlmBadgeText", b1_src)
+        self.assertEqual(b1_src.count("window.__owuiFillModelSelect="), 1)
+        self.assertIn("_rtPrevLlmSig", b1_src)
+        self.assertIn("_rtPrevCfgSig", b1_src)
+        self.assertIn("window.__owuiSyncCoachOverlayState", b1_src)
+        self.assertIn("window.__owuiGetActiveTtsConfig", b1_src)
+        self.assertIn("[Voice audio — transcript unavailable]", b1_src)
+        self.assertIn("_FALLBACK_UNTRANSCRIBED_VOICE_NOTE", src)
+        self.assertIn("_strip_voice_placeholder_from_text", src)
+
+    def test_practice_listen_button_inherits_active_tts_config_and_falls_back(self):
+        import build_openwebui_v0135_speech_coach_v2_patch as sc2  # noqa: E402
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node binary unavailable")
+        script = f"""
+import assert from "node:assert/strict";
+const ls = new Map([["speech_coach_enabled", "true"], ["speech_coach_mode", "practice"]]);
+globalThis.localStorage = {{ token: "tok", getItem: k => ls.has(k) ? ls.get(k) : null, setItem: (k, v) => ls.set(k, String(v)) }};
+const container = {{ innerHTML: "", className: "", id: "speech-coach-live-container" }};
+const listenBtn = {{ disabled: false, innerHTML: "", onclick: null }};
+const domMap = new Map([
+  ["speech-coach-live-container", container],
+  ["speech-coach-listen-btn", listenBtn],
+]);
+globalThis.document = {{
+  querySelector: () => null,
+  getElementById: id => domMap.get(id) || null,
+  createElement: () => ({{ id: "", className: "", innerHTML: "" }}),
+}};
+globalThis.window = globalThis;
+const bodies = [];
+globalThis.fetch = async (_url, opts) => {{
+  bodies.push(JSON.parse(opts.body));
+  return {{ ok: false }};
+}};
+{sc2.SPEECH_COACH_V2_RUNTIME_JS}
+
+window.__owuiSyncCoachLangFromStt("fr");
+ls.set("speech_coach_practice_target", "Bonjour");
+window.__renderSpeechCoachLivePill();
+await listenBtn.onclick();
+assert.deepEqual(bodies[0], {{ input: "Bonjour", model: "tts-1", language: "fr", voice: "alloy" }});
+
+window.__owuiGetActiveTtsConfig = () => ({{ model: "kokoro-tts", engine: "kokoro", language: "ja", enforce_language: true, voice: "jf_alpha" }});
+await listenBtn.onclick();
+assert.deepEqual(bodies[1], {{ input: "Bonjour", model: "kokoro-tts", engine: "kokoro", language: "ja", enforce_language: true, voice: "jf_alpha" }});
+console.log("PRACTICE_TTS_OK");
+"""
+        proc = subprocess.run([node_bin, "--input-type=module", "-e", script], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertIn("PRACTICE_TTS_OK", proc.stdout)
+
+    def test_middleware_strips_voice_placeholder_with_rag_and_history(self):
+        mw_path = PATCHES_V0135 / "middleware.py"
+        src = mw_path.read_text(encoding="utf-8")
+        ns = {}
+        block_start = src.index("    _VOICE_PLACEHOLDER_TEXT = ")
+        block_end = src.index("    return form_data, metadata, events, False", block_start)
+        fn_src = (
+            "def _run(form_data, voice_input_audio, sources, RAG_SYSTEM_CONTEXT, add_or_update_system_message):\n"
+            + src[block_start:block_end]
+            + "\n    return form_data\n"
+        )
+        exec(fn_src, ns)
+
+        def add_sys(msg, msgs, append=True):
+            return [*msgs, {"role": "system", "content": msg}]
+
+        # 1) Historical placeholder must be sanitized; current turn with RAG_SYSTEM_CONTEXT=True drops placeholder completely
+        fd1 = {
+            "messages": [
+                {"role": "user", "content": "🎙️ Voice message"},
+                {"role": "assistant", "content": "Earlier reply"},
+                {"role": "user", "content": "🎙️ Voice message"},
+            ]
+        }
+        out1 = ns["_run"](fd1, {"data": "UklGRg==", "format": "wav"}, [{"source": {"id": "doc1"}}], True, add_sys)
+        self.assertEqual(out1["messages"][0]["content"], "[Earlier spoken voice turn — transcription unavailable]")
+        self.assertEqual(out1["messages"][2]["content"], [{"type": "input_audio", "input_audio": {"data": "UklGRg==", "format": "wav"}}])
+
+        # 2) RAG_SYSTEM_CONTEXT=False keeps <source> RAG context while stripping literal placeholder line
+        fd2 = {
+            "messages": [
+                {"role": "user", "content": "<source id=1>doc text</source>\n\n🎙️ Voice message"},
+            ]
+        }
+        out2 = ns["_run"](fd2, {"data": "UklGRg==", "format": "wav"}, [{"source": {"id": "doc1"}}], False, add_sys)
+        self.assertEqual(out2["messages"][0]["content"][0]["text"], "<source id=1>doc text</source>")
+        self.assertEqual(out2["messages"][0]["content"][1]["type"], "input_audio")
 
     def test_standard_voice_raw_audio_helpers_gate_on_model_capability(self):
         import shutil

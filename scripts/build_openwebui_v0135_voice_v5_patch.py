@@ -27,7 +27,6 @@ PATCH_MARKER = "/*OWUI_VOICE_V5*/"
 CAPS_HELPER_JS = (
     '/*OWUI_VOICE_V5*/(()=>{if(typeof window==="undefined"||window.__owuiVoiceCapsInit)return;'
     'window.__owuiVoiceCapsInit=!0;window.__owuiAudioCapsCache=null;window.__owuiAudioCapsPromise=null;'
-    'window.__owuiResolveDefaultSttModel=(lang,caps)=>"";'
     'window.__owuiPickEffectiveSttModel=(saved,lang,caps)=>{'
     'const presets=Array.isArray(caps?.stt_presets)?caps.stt_presets.map(p=>typeof p==="string"?p.trim():String(p?.id||"").trim()).filter(Boolean):[];'
     'const raw=Array.isArray(caps?.stt_models)?caps.stt_models.map(m=>String(m||"").trim()).filter(Boolean):[];'
