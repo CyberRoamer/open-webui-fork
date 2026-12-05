@@ -28,6 +28,12 @@ VOICE_LLM_HELPER_JS = (
     'window.__owuiSetVisible=(el,show,disp="inline-flex")=>{if(!el)return;el.classList?.toggle?.("hidden",!show);if(el.style)el.style.display=show?disp:"none"};'
     "window.__owuiVoiceLlmSnap=null;const _ls=new Set;"
     "window.__owuiVoiceControlsLocked=!1;"
+    'window.__owuiGetVoiceControlsLockEnabled=()=>{try{return typeof localStorage>"u"||localStorage.getItem("owui_voice_lock_controls")!=="false"}catch{return !0}};'
+    'window.__owuiSetVoiceControlsLockEnabled=val=>{try{typeof localStorage<"u"&&localStorage.setItem("owui_voice_lock_controls",val?"true":"false")}catch{}return window.__owuiGetVoiceControlsLockEnabled()};'
+    'window.__owuiShouldLockVoiceControls=running=>Boolean(running&&window.__owuiGetVoiceControlsLockEnabled());'
+    'window.__owuiIsNativeAudioWorkflowEnabled=()=>{try{return typeof localStorage>"u"||localStorage.getItem("owui_voice_native_audio_workflow")!=="false"}catch{return !0}};'
+    'window.__owuiSetNativeAudioWorkflowEnabled=val=>{try{typeof localStorage<"u"&&localStorage.setItem("owui_voice_native_audio_workflow",val?"true":"false")}catch{}return window.__owuiIsNativeAudioWorkflowEnabled()};'
+    'window.__owuiGetRealtimeAudioInputMode=modelId=>(modelId&&window.__owuiModelSupportsRawAudio?.(modelId)&&window.__owuiIsNativeAudioWorkflowEnabled?.())?"raw_audio":"transcript_only";'
     "window.__owuiOnVoiceLlmSnap=fn=>{_ls.add(fn);if(window.__owuiVoiceLlmSnap)try{fn(window.__owuiVoiceLlmSnap)}catch{};return()=>_ls.delete(fn)};"
     "const _pub=sn=>{const prev=window.__owuiVoiceLlmSnap;if(sn&&!Array.isArray(sn.eligible_models)&&Array.isArray(prev?.eligible_models))sn={...sn,eligible_models:prev.eligible_models};window.__owuiVoiceLlmSnap=sn;for(const fn of _ls)try{fn(sn)}catch{}return sn};"
     'window.__owuiGetActiveEligibleId=sn=>{const act=String(sn?.active_model||"").trim();if(!act)return"";const ls=Array.isArray(sn?.eligible_models)?sn.eligible_models:[];if(ls.length){const hit=ls.find(m=>String(m?.id||"").trim().toLowerCase()===act.toLowerCase());return hit?String(hit.id||act).trim():""}return sn?.ready?act:""};'
@@ -41,8 +47,9 @@ VOICE_LLM_HELPER_JS = (
     'window.__owuiSetVisible(dom?.sttPill,hasStt,"inline-flex");'
     'window.__owuiSetVisible(dom?.ttsPill,hasTts,"inline-flex");'
     'window.__owuiSetVisible(dom?.syncBtn,hasStt&&hasTts,"inline-flex");'
-    'window.__owuiSyncCoachVisibility(c);'
-    'return{stt:hasStt,tts:hasTts,coach:window.__owuiIsCoachSupported(c)}};'
+    'const hasCoach=window.__owuiSyncCoachVisibility(c);'
+    'if(dom?.lockWrap)window.__owuiSetVisible(dom.lockWrap,Boolean(hasStt||hasTts||hasCoach),"inline-flex");'
+    'return{stt:hasStt,tts:hasTts,coach:hasCoach}};'
     'window.__owuiApplyVoiceLockDom=(locked,els)=>{const lk=Boolean(locked);window.__owuiVoiceControlsLocked=lk;'
     'if(typeof window.__initSpeechCoachUI==="function"&&!window.__initSpeechCoachUI.__owuiWrapped){'
     'const _origScI=window.__initSpeechCoachUI;'
@@ -68,7 +75,9 @@ VOICE_LLM_HELPER_JS = (
     'if(els.syncBtn){els.syncBtn.disabled=lk;els.syncBtn.classList.toggle("opacity-50",lk)}'
     'if(els.sttPill)els.sttPill.classList.toggle("opacity-60",lk);'
     'if(els.ttsPill)els.ttsPill.classList.toggle("opacity-60",lk);'
-    'if(els.rtSel)els.rtSel.disabled=Boolean(lk||els.rtBusy)};'
+    'if(els.rtSel)els.rtSel.disabled=Boolean(els.rtLive??(lk||els.rtBusy));'
+    'if(els.lockCb)els.lockCb.disabled=!1;'
+    'if(els.nativeCb)els.nativeCb.disabled=!1};'
     'const _nLang=v=>{const s=String(v||"").trim().toLowerCase();return(!s||s==="auto")?"":s};'
     'window.__owuiNormTtsId=v=>{const s=String(v||"").trim(),lo=s.toLowerCase();return(!s||lo==="auto"||lo==="default")?"":s};'
     'window.__owuiNormTtsEng=v=>window.__owuiNormTtsId(v).toLowerCase();'
@@ -203,6 +212,11 @@ VOICE_LLM_HELPER_JS = (
     'return{capsLoaded:!0,targetTopRows,targetGroups,nextTarget,langRows,voiceRows,nextPreset,nextEngine,nextLang,nextVoice,allowedLangSet:addedL,coerced}};'
     'window.__owuiIsLegacyLlmSnap=sn=>Boolean(sn&&(sn._legacy_gateway||sn.llm_selection_supported===!1||(sn.status==="unavailable"&&sn.error?.code==="gateway_unconfigured")));'
     'window.__owuiSyncVoiceLlmControls=(dom,sn,st)=>{const{selWrap,selEl,loadBtn,toggleBtn}=dom||{};const cfg=st||{};'
+    'const _wrapP=dom?.wrapEl||selWrap?.parentElement||null;'
+    'const _lockWrap=dom?.lockWrap||_wrapP?.querySelector?.(\'[data-testid="call-lock-controls-wrap"]\')||null;'
+    'const _lockCb=dom?.lockCb||_wrapP?.querySelector?.(\'[data-testid="call-lock-controls"]\')||null;'
+    'const _nativeWrap=dom?.nativeWrap||_wrapP?.querySelector?.(\'[data-testid="call-native-audio-wrap"]\')||null;'
+    'const _nativeCb=dom?.nativeCb||_wrapP?.querySelector?.(\'[data-testid="call-native-audio"]\')||null;'
     'const elList=Array.isArray(sn?.eligible_models)?sn.eligible_models:[];'
     'const isLegacy=window.__owuiIsLegacyLlmSnap(sn),showLlm=Boolean(sn&&!isLegacy);'
     'if(selWrap)window.__owuiSetVisible(selWrap,showLlm,"inline-flex");'
@@ -210,6 +224,10 @@ VOICE_LLM_HELPER_JS = (
     'let selVal=String(cfg.selectedModel||"").trim();'
     'if(selEl&&sn&&showLlm){selVal=window.__owuiFillVoiceLlmSelect(selEl,sn,selVal||actId||"")||""}'
     'else if(selEl&&selVal){selEl.value=selVal}'
+    'const hasNativeAudio=Boolean(!isLegacy&&actId&&window.__owuiModelSupportsRawAudio?.(actId,sn));'
+    'if(_nativeWrap)window.__owuiSetVisible(_nativeWrap,hasNativeAudio,"inline-flex");'
+    'if(_nativeCb)_nativeCb.checked=Boolean(window.__owuiIsNativeAudioWorkflowEnabled?.());'
+    'if(_lockCb)_lockCb.checked=Boolean(window.__owuiGetVoiceControlsLockEnabled?.());'
     'const busy=Boolean(cfg.checking||cfg.loading),running=Boolean(cfg.listening);'
     'const hasActive=isLegacy?!0:Boolean(actId&&(cfg.mode!=="realtime"||sn?.voice_pipeline_ready!==!1));'
     'const isSelLoaded=Boolean(selVal&&actId&&selVal.toLowerCase()===actId.toLowerCase()&&!busy);'
@@ -343,8 +361,8 @@ VOICE_LLM_HELPER_JS = (
     'capTEl.classList?.toggle?.("text-left",disp.length>85||disp.includes("\\n"));'
     'if(capTEl.textContent!==disp){capTEl.textContent=disp;capTEl.scrollTop=0}};'
     'window.__owuiPendingVoiceInputAudio=null;'
-    'window.__owuiModelSupportsRawAudio=modelId=>{const m=String(modelId||"").trim().toLowerCase();if(!m)return !1;'
-    'const ls=Array.isArray(window.__owuiVoiceLlmSnap?.eligible_models)?window.__owuiVoiceLlmSnap.eligible_models:[];'
+    'window.__owuiModelSupportsRawAudio=(modelId,sn)=>{const m=String(modelId||"").trim().toLowerCase();if(!m)return !1;'
+    'const ls=Array.isArray(sn?.eligible_models)?sn.eligible_models:(Array.isArray(window.__owuiVoiceLlmSnap?.eligible_models)?window.__owuiVoiceLlmSnap.eligible_models:[]);'
     'const hit=ls.find(x=>String(x?.id||"").trim().toLowerCase()===m||String(x?.name||"").trim().toLowerCase()===m);'
     'return Boolean(hit?.raw_audio_input)};'
     'window.__owuiConsumeVoiceInputAudio=()=>{const v=window.__owuiPendingVoiceInputAudio||null;window.__owuiPendingVoiceInputAudio=null;return v};'
@@ -417,6 +435,12 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         '<button type="button" data-testid="call-llm-load" disabled class="shrink-0 whitespace-nowrap text-[11px] font-medium px-2 py-0.5 rounded-full bg-base-200/80 dark:bg-base-800 hover:bg-base-300/80 dark:hover:bg-base-700 disabled:opacity-50 disabled:cursor-not-allowed transition cursor-pointer">Checking...</button>'
         '</span>'
         '<button type="button" data-testid="call-voice-toggle" disabled style="background-color:#059669;color:#fff" class="shrink-0 whitespace-nowrap text-[11px] font-semibold px-2.5 py-0.5 rounded-full disabled:opacity-50 disabled:cursor-not-allowed transition cursor-pointer">Start</button>'
+        '<label data-testid="call-native-audio-wrap" style="display:none" title="Native Audio workflow: checked = Audio \\u2192 STT & Model \\u2192 TTS | unchecked = STT \\u2192 Model \\u2192 TTS" class="hidden items-center gap-1 shrink-0 whitespace-nowrap pl-1.5 border-l border-base-200/70 dark:border-base-700/70 text-[11px] select-none cursor-pointer">'
+        '<input type="checkbox" data-testid="call-native-audio" aria-label="Native audio workflow" checked class="rounded accent-blue-600 cursor-pointer shrink-0" />'
+        '<span class="whitespace-nowrap">Native Audio</span></label>'
+        '<label data-testid="call-lock-controls-wrap" title="Lock STT, TTS, and Voice Coach controls mid-conversation" class="inline-flex items-center gap-1 shrink-0 whitespace-nowrap pl-1.5 border-l border-base-200/70 dark:border-base-700/70 text-[11px] select-none cursor-pointer">'
+        '<input type="checkbox" data-testid="call-lock-controls" aria-label="Lock STT, TTS, and Voice Coach controls mid-conversation" checked class="rounded accent-blue-600 cursor-pointer shrink-0" />'
+        '<span class="whitespace-nowrap">Lock</span></label>'
         '</div>'
         '<div data-testid="call-rt-model-wrap" style="display:none" class="hidden items-center gap-1.5 max-w-full rounded-full bg-base-50/90 dark:bg-base-900/90 border border-base-200/70 dark:border-base-800 px-2.5 py-1 text-xs text-base-700 dark:text-base-200">'
         '<span class="opacity-70 shrink-0 whitespace-nowrap">Voice</span>'
@@ -488,7 +512,7 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         'const actId=isLeg?"":window.__owuiGetActiveEligibleId(st0);r(_llmChecking,!1);r(_activeLlm,actId);r(_llmReady,isLeg||Boolean(actId));'
         'if(!isLeg&&!actId){const msg="No active conversational model loaded. Select a model and click Load.";r(_llmErr,msg);r(_llmStatusText,msg);Nt.error(msg);return}'
         'if(actId){r(_llmSel,actId);window.dispatchEvent(new CustomEvent("owui:voice-select-llm",{detail:{modelId:actId}}))}'
-        'r(_llmErr,"");r(_llmStatusText,"");r(_voiceRunning,!0);window.__owuiApplyVoiceLockDom?.(!0);'
+        'r(_llmErr,"");r(_llmStatusText,"");r(_voiceRunning,!0);window.__owuiApplyVoiceLockDom?.(Boolean(window.__owuiShouldLockVoiceControls?.(!0)));'
         'await lt();if(myEp!==_llmEpBox.v||!d()||e(xe))return;'
         'if(!q){r(_voiceRunning,!1);window.__owuiApplyVoiceLockDom?.(!1)}'
         '}catch(err){if(myEp!==_llmEpBox.v||!d()||e(xe))return;'
@@ -578,7 +602,11 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         'let gt=u(!1);const ht=vt=>{if(vt.key==="m"||vt.key==="M"){const xt=vt.target;xt.tagName!=="INPUT"&&xt.tagName!=="TEXTAREA"&&!xt.isContentEditable&&(vt.preventDefault(),nt())}};'
     )
     new_g4_nt_ht = (
-        'nt=()=>{if(me())return me().mute();if(!e(_voiceRunning))return;r(D,!e(D)),e(D)&&e(z)&&(r(z,!1),Ie=!1,Se=[],te&&te.state==="recording"&&te.stop())};'
+        'nt=()=>{if(me())return me().mute();if(!e(_voiceRunning))return;'
+        'const _nextMute=!e(D);'
+        'if(_nextMute){const _wasRec=Boolean(e(z)||(te&&te.state==="recording"));'
+        'if(_wasRec){r(z,!1);Ie=!0;r(D,!0);te&&te.state==="recording"&&te.stop()}else{r(D,!0);_cap.preN=0;_cap.preW=0;_cap.mrPre=[]}}'
+        'else{r(D,!1)}};'
         'let gt=u(!1);const ht=vt=>{if(vt.key==="m"||vt.key==="M"){if(!me()&&!e(_voiceRunning))return;const xt=vt.target;xt.tagName!=="INPUT"&&xt.tagName!=="TEXTAREA"&&!xt.isContentEditable&&(vt.preventDefault(),nt())}};'
     )
     content = _replace_once(content, old_g4_nt_ht, new_g4_nt_ht, "G4 guard Mute & M hotkey when stopped")
@@ -629,6 +657,12 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         '_llmSelEl=bt.querySelector(\'[data-testid="call-llm-model"]\'),'
         '_llmLoadBtn=bt.querySelector(\'[data-testid="call-llm-load"]\'),'
         '_voiceToggleBtn=bt.querySelector(\'[data-testid="call-voice-toggle"]\'),'
+        '_lockWrap=bt.querySelector(\'[data-testid="call-lock-controls-wrap"]\'),'
+        '_lockCb=bt.querySelector(\'[data-testid="call-lock-controls"]\'),'
+        '_nativeWrap=bt.querySelector(\'[data-testid="call-native-audio-wrap"]\'),'
+        '_nativeCb=bt.querySelector(\'[data-testid="call-native-audio"]\'),'
+        '_lockControls=u(Boolean(window.__owuiGetVoiceControlsLockEnabled?.())),'
+        '_nativeAudioWf=u(Boolean(window.__owuiIsNativeAudioWorkflowEnabled?.())),'
         '_sttPill=bt.querySelector(\'[data-testid="call-stt-pill"]\'),'
         '_ttsPill=bt.querySelector(\'[data-testid="call-tts-pill"]\'),'
         '_sel=bt.querySelector(\'[data-testid="call-stt-language"]\'),'
@@ -645,7 +679,7 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         '_capREl=bt.querySelector(\'[data-testid="call-caption-role"]\'),'
         '_capTEl=bt.querySelector(\'[data-testid="call-caption-text"]\'),_g4CapSt={};'
         'const _renderG4Opts=(cp,persistCoerce)=>{'
-        'window.__owuiSyncVoiceFeatureDom?.({sttPill:_sttPill,ttsPill:_ttsPill,syncBtn:_syncBtn},cp,!1);'
+        'window.__owuiSyncVoiceFeatureDom?.({sttPill:_sttPill,ttsPill:_ttsPill,syncBtn:_syncBtn,lockWrap:_lockWrap},cp,!1);'
         'const mv0=_effSttModel(cp),sCas=window.__owuiApplySttCascade(cp,mv0,e(_sttLocal),_STT_LANGS);'
         'window.__owuiFillModelSelect(_mSel,cp,mv0);'
         'window.__owuiFillFilteredSelect(_sel,sCas.rows,sCas.nextLang);'
@@ -666,16 +700,20 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         '_tSel&&S("change",_tSel,()=>{_setTtsLang(_tSel.value)});'
         '_tvSel&&S("change",_tvSel,()=>{_setTtsVoice(_tvSel.value)});'
         '_ttsCb&&S("change",_ttsCb,()=>{_setTtsEnforce(_ttsCb.checked)});'
-        '_syncBtn&&S("click",_syncBtn,()=>{e(_voiceRunning)||_syncSttTtsLang()});'
+        '_syncBtn&&S("click",_syncBtn,()=>{if(e(_voiceRunning)&&e(_lockControls))return;_syncSttTtsLang()});'
+        '_lockCb&&S("change",_lockCb,()=>{const nl=Boolean(window.__owuiSetVoiceControlsLockEnabled?.(_lockCb.checked));r(_lockControls,nl)});'
+        '_nativeCb&&S("change",_nativeCb,()=>{const nn=Boolean(window.__owuiSetNativeAudioWorkflowEnabled?.(_nativeCb.checked));r(_nativeAudioWf,nn)});'
         '_llmSelEl&&S("change",_llmSelEl,()=>{if(e(_voiceRunning)||e(_llmLoading)||e(_llmChecking))return;const next=String(_llmSelEl.value||"").trim();r(_llmSel,next);r(_llmErr,"")});'
         '_llmLoadBtn&&S("click",_llmLoadBtn,()=>{_loadStdLlm()});'
         '_voiceToggleBtn&&S("click",_voiceToggleBtn,()=>{_toggleStdVoice()});'
-        'const _syncG4Ui=sn=>{window.__owuiSyncVoiceLlmControls({selWrap:_llmSelWrap,selEl:_llmSelEl,loadBtn:_llmLoadBtn,toggleBtn:_voiceToggleBtn},sn,{selectedModel:e(_llmSel),activeModel:e(_activeLlm),checking:e(_llmChecking),loading:e(_llmLoading),listening:e(_voiceRunning),mode:"standard"})};'
+        'const _syncG4Ui=sn=>{window.__owuiSyncVoiceLlmControls({selWrap:_llmSelWrap,selEl:_llmSelEl,loadBtn:_llmLoadBtn,toggleBtn:_voiceToggleBtn,lockWrap:_lockWrap,lockCb:_lockCb,nativeWrap:_nativeWrap,nativeCb:_nativeCb},sn,{selectedModel:e(_llmSel),activeModel:e(_activeLlm),checking:e(_llmChecking),loading:e(_llmLoading),listening:e(_voiceRunning),mode:"standard"})};'
         'window.__owuiOnVoiceLlmSnap(sn=>{_syncG4Ui(sn)});'
-        'f(()=>{const lv=_sttNorm(e(_sttLocal)),tl=_sttNorm(e(_ttsLocal)),se=Boolean(e(_sttEnforce)),te0=Boolean(e(_ttsEnforce)),cr=e(_capRole),ct0=e(_capText),lk=Boolean(e(_voiceRunning));'
+        'f(()=>{const lv=_sttNorm(e(_sttLocal)),tl=_sttNorm(e(_ttsLocal)),se=Boolean(e(_sttEnforce)),te0=Boolean(e(_ttsEnforce)),cr=e(_capRole),ct0=e(_capText),lk=Boolean(e(_voiceRunning)&&e(_lockControls));'
         '_syncG4Ui(window.__owuiVoiceLlmSnap);_renderG4Opts(window.__owuiAudioCapsCache,!1);'
         'if(_sttCb)_sttCb.checked=se;if(_ttsCb)_ttsCb.checked=te0;'
-        'window.__owuiApplyVoiceLockDom(lk,{sttPill:_sttPill,ttsPill:_ttsPill,sttSel:_sel,sttModel:_mSel,sttCb:_sttCb,sttCbW:_sttCbW,sttLv:Boolean(_sel?.value||lv),ttsEngineSel:_teSel,ttsSel:_tSel,ttsVoiceSel:_tvSel,ttsCb:_ttsCb,ttsCbW:_ttsCbW,ttsTl:Boolean(_tSel?.value||tl),syncBtn:_syncBtn});'
+        'if(_lockCb)_lockCb.checked=Boolean(e(_lockControls));'
+        'if(_nativeCb)_nativeCb.checked=Boolean(e(_nativeAudioWf));'
+        'window.__owuiApplyVoiceLockDom(lk,{sttPill:_sttPill,ttsPill:_ttsPill,sttSel:_sel,sttModel:_mSel,sttCb:_sttCb,sttCbW:_sttCbW,sttLv:Boolean(_sel?.value||lv),ttsEngineSel:_teSel,ttsSel:_tSel,ttsVoiceSel:_tvSel,ttsCb:_ttsCb,ttsCbW:_ttsCbW,ttsTl:Boolean(_tSel?.value||tl),syncBtn:_syncBtn,lockCb:_lockCb,nativeCb:_nativeCb});'
         'window.__owuiRenderLiveCaptions?.(_capBox,_capREl,_capTEl,cr,ct0,_g4CapSt)});l(ot,bt)}'
     )
     old_g4_render_block_full = old_g4_render_block + '_capREl.textContent=cr==="You"?"You":(cr==="Assistant"?"Speaking":"");_capREl.classList.toggle("text-sky-300",cr==="You");_capREl.classList.toggle("text-emerald-300",cr==="Assistant")}if(_capTEl)_capTEl.textContent=ct0}});l(ot,bt)}'
@@ -717,7 +755,8 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         'rv=window.__owuiNormTtsId(u0.gatewayVoice!==void 0?u0.gatewayVoice:t0.gatewayVoice);'
         'const cas=window.__owuiGetTtsCascadeMeta(cp,{preset:rp,engine:re0,language:rl,voice:rv},_rtL);'
         'const fp=cas.capsLoaded?cas.nextPreset:rp,fe0=cas.capsLoaded?cas.nextEngine:re0,fl=cas.capsLoaded?cas.nextLang:rl,fv=cas.capsLoaded?cas.nextVoice:rv;'
-        'C()?.setTtsLanguage?.(fl||"auto",fl?Boolean(t0.enforceLanguage):!1);'
+        'if(C()?.setTtsConfig){C().setTtsConfig({tts_preset:fp||"auto",tts_engine:fe0||"auto",tts_voice:fv||"auto",language:fl||"auto",enforce:Boolean(fl&&t0.enforceLanguage)})}'
+        'else{C()?.setTtsLanguage?.(fl||"auto",fl?Boolean(t0.enforceLanguage):!1)}'
         'await _persistRt({tts:{gatewayPreset:fp,gatewayEngine:fe0,language:fl,gatewayVoice:fv}})},'
         '_setRtTtsTarget=v0=>_updRtTts({target:v0}),'
         '_setRtTts=v0=>_updRtTts({language:v0}),'
@@ -763,7 +802,7 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
     )
     new_t3_rtmw = (
         'const _renderRtOpts=(cp,persistCoerce)=>{'
-        'window.__owuiSyncVoiceFeatureDom?.({sttPill:_rtSttPill,ttsPill:_rtTtsPill,syncBtn:_syncBtn},cp,!0);'
+        'window.__owuiSyncVoiceFeatureDom?.({sttPill:_rtSttPill,ttsPill:_rtTtsPill,syncBtn:_syncBtn,lockWrap:_rtLockWrap},cp,!0);'
         'const au0=_rtSt()?.audio||{},t0=au0.tts||{},mv0=_effRtSttModel(cp);'
         'const sCas=window.__owuiApplySttCascade(cp,mv0,au0.stt?.language,_rtL);'
         'window.__owuiFillModelSelect(_mSel,cp,mv0);'
@@ -782,13 +821,18 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         '_rtLlmSelEl=_sttEl.querySelector(\'[data-testid="call-llm-model"]\'),'
         '_rtLoadBtn=_sttEl.querySelector(\'[data-testid="call-llm-load"]\'),'
         '_rtToggleBtn=_sttEl.querySelector(\'[data-testid="call-voice-toggle"]\'),'
+        '_rtLockWrap=_sttEl.querySelector(\'[data-testid="call-lock-controls-wrap"]\'),'
+        '_rtLockCb=_sttEl.querySelector(\'[data-testid="call-lock-controls"]\'),'
+        '_rtNativeWrap=_sttEl.querySelector(\'[data-testid="call-native-audio-wrap"]\'),'
+        '_rtNativeCb=_sttEl.querySelector(\'[data-testid="call-native-audio"]\'),'
         '_rtSttPill=_sttEl.querySelector(\'[data-testid="call-stt-pill"]\'),'
         '_rtTtsPill=_sttEl.querySelector(\'[data-testid="call-tts-pill"]\');'
         'const _applyRtLlmDom=sn=>{const br=C();const liveOn=Boolean(br?.connected||br?.connecting||br?.reconnecting);'
         'const actId=String(br?.activeLlmId??window.__owuiGetActiveEligibleId(sn)??"").trim();'
         'const selId=String(br?.selectedLlmId||actId||"").trim();'
-        'window.__owuiSyncVoiceLlmControls({selWrap:_rtLlmSelWrap,selEl:_rtLlmSelEl,loadBtn:_rtLoadBtn,toggleBtn:_rtToggleBtn},sn,{selectedModel:selId,activeModel:actId,checking:Boolean(br?.llmChecking),loading:Boolean(br?.llmBusy),listening:liveOn,mode:"realtime"})};'
+        'window.__owuiSyncVoiceLlmControls({selWrap:_rtLlmSelWrap,selEl:_rtLlmSelEl,loadBtn:_rtLoadBtn,toggleBtn:_rtToggleBtn,lockWrap:_rtLockWrap,lockCb:_rtLockCb,nativeWrap:_rtNativeWrap,nativeCb:_rtNativeCb},sn,{selectedModel:selId,activeModel:actId,checking:Boolean(br?.llmChecking),loading:Boolean(br?.llmBusy),listening:liveOn,mode:"realtime"})};'
         'window.__owuiOnVoiceLlmSnap(_applyRtLlmDom);'
+        '_rtNativeCb&&S("change",_rtNativeCb,()=>{window.__owuiSetNativeAudioWorkflowEnabled?.(_rtNativeCb.checked);const br=C();if(br?.connected){const mid=String(br.activeLlmId||br.selectedLlmId||"").trim();br.setAudioInputMode?.(window.__owuiGetRealtimeAudioInputMode?.(mid)||"transcript_only")}});'
         '_rtLlmSelEl&&S("change",_rtLlmSelEl,()=>{const br=C();if(!br||br.connected||br.connecting||br.reconnecting||br.llmBusy||br.llmChecking)return;br.selectedLlmId=String(_rtLlmSelEl.value||"").trim();br.llmErr="";br.options.change()});'
         '_rtLoadBtn&&S("click",_rtLoadBtn,()=>{const br=C();const sel=String(br?.selectedLlmId||_rtLlmSelEl?.value||"").trim();if(sel&&typeof window.__owuiLoadRealtimeLlm==="function")window.__owuiLoadRealtimeLlm(sel)});'
         '_rtToggleBtn&&S("click",_rtToggleBtn,()=>{const br=C();const liveOn=Boolean(br?.connected||br?.connecting||br?.reconnecting);if(liveOn){window.__owuiStopRealtimeVoice?.()}else{window.__owuiStartRealtimeVoice?.()}});'
@@ -841,12 +885,16 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         '_tSel&&S("change",_tSel,()=>{_setRtTts(_tSel.value)});'
         '_tvSel&&S("change",_tvSel,()=>{_setRtTtsVoice(_tvSel.value)});'
         '_ttsCb&&S("change",_ttsCb,()=>{_setRtTtsEnf(_ttsCb.checked)});'
-        '_syncBtn&&S("click",_syncBtn,()=>{const br=C();if(br?.connected||br?.connecting||br?.reconnecting)return;_syncRtLangs()});'
-        'J(()=>(h(_rtSt()),h(C())),()=>{const br=C(),au=_rtSt()?.audio||{},lv=_rtN(au.stt?.language),tl=_rtN(au.tts?.language),se=Boolean(au.stt?.enforceLanguage),te0=Boolean(au.tts?.enforceLanguage),cr=br?.captionRole||"",ct0=String(br?.captionText||"").trim(),'
-        'lk=Boolean(br?.connected||br?.connecting||br?.reconnecting);'
+        '_syncBtn&&S("click",_syncBtn,()=>{const br=C(),liveOn=Boolean(br?.connected||br?.connecting||br?.reconnecting);if(liveOn&&window.__owuiGetVoiceControlsLockEnabled?.())return;_syncRtLangs()});'
+        'const _applyRtLock=()=>{const br=C(),au=_rtSt()?.audio||{},lv=_rtN(au.stt?.language),tl=_rtN(au.tts?.language),liveOn=Boolean(br?.connected||br?.connecting||br?.reconnecting),lk=Boolean(liveOn&&window.__owuiGetVoiceControlsLockEnabled?.());'
+        'if(_rtLockCb)_rtLockCb.checked=Boolean(window.__owuiGetVoiceControlsLockEnabled?.());'
+        'if(_rtNativeCb)_rtNativeCb.checked=Boolean(window.__owuiIsNativeAudioWorkflowEnabled?.());'
+        'window.__owuiApplyVoiceLockDom(lk,{sttPill:_rtSttPill,ttsPill:_rtTtsPill,sttSel:_sel,sttModel:_mSel,sttCb:_sttCb,sttCbW:_sttCbW,sttLv:Boolean(_sel?.value||lv),ttsEngineSel:_teSel,ttsSel:_tSel,ttsVoiceSel:_tvSel,ttsCb:_ttsCb,ttsCbW:_ttsCbW,ttsTl:Boolean(_tSel?.value||tl),syncBtn:_syncBtn,rtSel:_rtMSel,rtLive:liveOn,rtBusy:Boolean(br?.llmBusy||br?.llmChecking),lockCb:_rtLockCb,nativeCb:_rtNativeCb})};'
+        '_rtLockCb&&S("change",_rtLockCb,()=>{window.__owuiSetVoiceControlsLockEnabled?.(_rtLockCb.checked);_applyRtLock()});'
+        'J(()=>(h(_rtSt()),h(C())),()=>{const br=C(),au=_rtSt()?.audio||{},lv=_rtN(au.stt?.language),tl=_rtN(au.tts?.language),se=Boolean(au.stt?.enforceLanguage),te0=Boolean(au.tts?.enforceLanguage),cr=br?.captionRole||"",ct0=String(br?.captionText||"").trim();'
         '_renderRtOpts(window.__owuiAudioCapsCache,!1);'
         'if(_sttCb)_sttCb.checked=se;if(_ttsCb)_ttsCb.checked=te0;'
-        'window.__owuiApplyVoiceLockDom(lk,{sttPill:_rtSttPill,ttsPill:_rtTtsPill,sttSel:_sel,sttModel:_mSel,sttCb:_sttCb,sttCbW:_sttCbW,sttLv:Boolean(_sel?.value||lv),ttsEngineSel:_teSel,ttsSel:_tSel,ttsVoiceSel:_tvSel,ttsCb:_ttsCb,ttsCbW:_ttsCbW,ttsTl:Boolean(_tSel?.value||tl),syncBtn:_syncBtn,rtSel:_rtMSel,rtBusy:Boolean(br?.llmBusy||br?.llmChecking)});'
+        '_applyRtLock();'
     )
     content = _replace_once(content, old_t3_stt_lock, new_t3_stt_lock, "t3 cascade events + lock STT/TTS/Voice/Coach when running")
 
@@ -861,11 +909,30 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
     )
     content = _replace_once(content, old_chat_ctx, new_chat_ctx, "Chat C2 context forwards ttsPreset/ttsEngine/ttsVoice")
 
+    old_c2_setters = 'setSttModel(m0){if(this.connected)this.send({type:"bridge.stt_model",stt_model:String(m0||"")})}'
+    new_c2_setters = (
+        'setSttModel(m0){if(this.connected)this.send({type:"bridge.stt_model",stt_model:String(m0||"")})}'
+        'setTtsConfig(cfg){if(this.connected&&cfg&&typeof cfg==="object")this.send({type:"bridge.tts_config",...cfg})}'
+        'setAudioInputMode(m0){if(this.connected)this.send({type:"bridge.audio_input_mode",mode:m0==="raw_audio"?"raw_audio":"transcript_only"})}'
+    )
+    content = _replace_once(content, old_c2_setters, new_c2_setters, "C2 setTtsConfig + setAudioInputMode")
+
+    old_c2_mute = 'mute(){this.muted=!this.muted,this.muted&&(this.inputLevel=0,this.userSpeaking=!1,this.receivingSpeech="",this.audio?.port.postMessage({type:"pause",paused:!1})),this.stream?.getAudioTracks().forEach(o=>{o.enabled=!this.muted}),this.audio?.port.postMessage({type:"capture",enabled:this.connected&&!this.muted}),this.muted&&(this.send({type:"input_audio_buffer.clear"}),this.flush()),this.options.change()}'
+    new_c2_mute = (
+        'mute(){this.muted=!this.muted,this.muted&&(this.inputLevel=0,this.userSpeaking=!1,this.receivingSpeech="",this.audio?.port.postMessage({type:"pause",paused:!1})),'
+        'this.stream?.getAudioTracks().forEach(o=>{o.enabled=!this.muted}),'
+        'this.audio?.port.postMessage({type:"capture",enabled:this.connected&&!this.muted}),'
+        'this.muted&&(this.send({type:this.connected?"input_audio_buffer.commit":"input_audio_buffer.clear"}),this.flush()),'
+        'this.options.change()}'
+    )
+    content = _replace_once(content, old_c2_mute, new_c2_mute, "C2 mute commits speech as end-of-turn instead of clearing")
+
     old_c2_auth = 'tts_language:d.ttsLanguage||"auto",tts_enforce:Boolean(d.ttsEnforce),stt_model:d.sttModel||"",capabilities:["ask_user"],ask_user:!0'
     new_c2_auth = (
         'tts_language:d.ttsLanguage||"auto",tts_enforce:Boolean(d.ttsEnforce),stt_model:d.sttModel||"",'
         '...(d.ttsPreset?{tts_preset:d.ttsPreset}:{}),...(d.ttsEngine?{tts_engine:d.ttsEngine}:{}),'
         '...(d.ttsVoice||(d.ttsPreset||d.ttsEngine)?{tts_voice:d.ttsVoice||"auto"}:{}),'
+        'audio_input_mode:window.__owuiGetRealtimeAudioInputMode?.(window.__owuiGetActiveEligibleId?.(window.__owuiVoiceLlmSnap)||d.modelId)||"transcript_only",'
         'capabilities:["ask_user"],ask_user:!0'
     )
     content = _replace_once(content, old_c2_auth, new_c2_auth, "C2 auth frame forwards tts_preset/tts_engine/tts_voice")
@@ -988,12 +1055,24 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         "G4 ask_user synchronized audio-driven response captions",
     )
 
-    # 12. Forward current-turn raw WAV audio immediately without waiting for STT when LLM supports raw_audio_input
+    # 12. Forward current-turn raw WAV audio immediately without waiting for STT when LLM supports raw_audio_input and native workflow is enabled
+    content = _replace_once(
+        content,
+        'if(_cap.mr.state==="recording"&&e(z))Se.push(ev.data);',
+        'if((_cap.mr.state==="recording"&&e(z))||Ie)Se.push(ev.data);',
+        "G4 preserve final MediaRecorder chunk on mute end-of-turn",
+    )
+    content = _replace_once(
+        content,
+        'me()||(e(fe)&&!e(gt)?r(gt,!0):!e(fe)&&e(gt)&&(r(gt,!1),e(D)&&r(D,!1)))',
+        'me()||(e(fe)&&!e(gt)?r(gt,!0):!e(fe)&&e(gt)&&r(gt,!1))',
+        "G4 keep user mute persistent across TTS completion",
+    )
     content = _replace_once(
         content,
         'const xt=bp(vt,_blobName(vt)),_scOn=localStorage.getItem("speech_coach_enabled")==="true"&&Boolean(window.__owuiIsCoachSupported?.()),_sttLang=_sttNorm(e(_sttLocal)??c()?.audio?.stt?.language)||void 0,_sttEnf=Boolean(_sttLang&&(e(_sttEnforce)??c()?.audio?.stt?.enforceLanguage)),_sttMod=_effSttModel(),Qe=await(_scOn&&window.__owuiTranscribeCoach?window.__owuiTranscribeCoach(localStorage.token,xt,_sttLang,_sttEnf,_sttMod):_owuiTranscribeStd(localStorage.token,xt,_sttLang,_sttEnf,_sttMod)).catch(pt=>(Nt.error(`${pt}`),null));if(Qe&&(Qe.text,Qe.text!=="")){_setCap("You",Qe.text);if(_auCur()){if(e(_auSub)||e(_auVoiceSt)==="submitting"||e(_auVoiceSt)==="cancelling_topic")return;await _auHandleVoiceAnswer(Qe.text);return}if(_auBlk())return;r(_srvBusy,!0),r(_hasSpoken,!1);try{const pt=await U()(window.__owuiFormatCoachPrompt?window.__owuiFormatCoachPrompt(Qe):Qe.text,{_raw:!0});if(!pt||pt.status!=="submitted")r(_srvBusy,!1)}catch(err){r(_srvBusy,!1);throw err}}',
-        'const xt=bp(vt,_blobName(vt)),_scOn=localStorage.getItem("speech_coach_enabled")==="true"&&Boolean(window.__owuiIsCoachSupported?.()),_sttLang=_sttNorm(e(_sttLocal)??c()?.audio?.stt?.language)||void 0,_sttEnf=Boolean(_sttLang&&(e(_sttEnforce)??c()?.audio?.stt?.enforceLanguage)),_sttMod=_effSttModel(),_actLlm=e(_activeLlm)||e(_llmSel)||W(),_scMode=localStorage.getItem("speech_coach_mode")||"interactive",_needsCoachWait=_scOn&&_scMode!=="passive";'
-        'if(!_auCur()&&!_auBlk()&&!_needsCoachWait&&window.__owuiModelSupportsRawAudio?.(_actLlm)){'
+        'const xt=bp(vt,_blobName(vt)),_scOn=localStorage.getItem("speech_coach_enabled")==="true"&&Boolean(window.__owuiIsCoachSupported?.()),_sttLang=_sttNorm(e(_sttLocal)??c()?.audio?.stt?.language)||void 0,_sttEnf=Boolean(_sttLang&&(e(_sttEnforce)??c()?.audio?.stt?.enforceLanguage)),_sttMod=_effSttModel(),_actLlm=e(_activeLlm)||e(_llmSel)||W(),_scMode=localStorage.getItem("speech_coach_mode")||"interactive",_needsCoachWait=_scOn&&_scMode!=="passive",_useNativeAudio=Boolean(window.__owuiModelSupportsRawAudio?.(_actLlm)&&window.__owuiIsNativeAudioWorkflowEnabled?.());'
+        'if(!_auCur()&&!_auBlk()&&!_needsCoachWait&&_useNativeAudio){'
         'const _stagedRaw=await window.__owuiStageVoiceInputAudio?.(vt,_actLlm);'
         'if(_stagedRaw){'
         '_setCap("You","\\u{1F399}\\uFE0F Voice message");r(_srvBusy,!0),r(_hasSpoken,!1);'
@@ -1001,8 +1080,8 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         '(_scOn&&window.__owuiTranscribeCoach?window.__owuiTranscribeCoach(localStorage.token,xt,_sttLang,_sttEnf,_sttMod):_owuiTranscribeStd(localStorage.token,xt,_sttLang,_sttEnf,_sttMod)).then(qRes=>{const tx=String(qRes?.text||"").trim();if(tx){_bgT=tx;_syncBgTx()}}).catch(()=>{});'
         'try{const pt=await U()("\\u{1F399}\\uFE0F Voice message",{_raw:!0});if(!pt||pt.status!=="submitted"){window.__owuiConsumeVoiceInputAudio?.();r(_srvBusy,!1)}else if(pt.userMessageId){_bgU=pt.userMessageId;_bgC=pt.chatId||"";_syncBgTx()}}catch(err){window.__owuiConsumeVoiceInputAudio?.();r(_srvBusy,!1);throw err}'
         'return}}'
-        'const Qe=await(_scOn&&window.__owuiTranscribeCoach?window.__owuiTranscribeCoach(localStorage.token,xt,_sttLang,_sttEnf,_sttMod):_owuiTranscribeStd(localStorage.token,xt,_sttLang,_sttEnf,_sttMod)).catch(pt=>(Nt.error(`${pt}`),null));if(Qe&&(Qe.text,Qe.text!=="")){_setCap("You",Qe.text);if(_auCur()){if(e(_auSub)||e(_auVoiceSt)==="submitting"||e(_auVoiceSt)==="cancelling_topic")return;await _auHandleVoiceAnswer(Qe.text);return}if(_auBlk())return;r(_srvBusy,!0),r(_hasSpoken,!1);await window.__owuiStageVoiceInputAudio?.(vt,_actLlm);try{const pt=await U()(window.__owuiFormatCoachPrompt?window.__owuiFormatCoachPrompt(Qe):Qe.text,{_raw:!0});if(!pt||pt.status!=="submitted"){window.__owuiConsumeVoiceInputAudio?.();r(_srvBusy,!1)}}catch(err){window.__owuiConsumeVoiceInputAudio?.();r(_srvBusy,!1);throw err}}',
-        "G4 direct raw input_audio without waiting for STT",
+        'const Qe=await(_scOn&&window.__owuiTranscribeCoach?window.__owuiTranscribeCoach(localStorage.token,xt,_sttLang,_sttEnf,_sttMod):_owuiTranscribeStd(localStorage.token,xt,_sttLang,_sttEnf,_sttMod)).catch(pt=>(Nt.error(`${pt}`),null));if(Qe&&(Qe.text,Qe.text!=="")){_setCap("You",Qe.text);if(_auCur()){if(e(_auSub)||e(_auVoiceSt)==="submitting"||e(_auVoiceSt)==="cancelling_topic")return;await _auHandleVoiceAnswer(Qe.text);return}if(_auBlk())return;r(_srvBusy,!0),r(_hasSpoken,!1);_useNativeAudio&&await window.__owuiStageVoiceInputAudio?.(vt,_actLlm);try{const pt=await U()(window.__owuiFormatCoachPrompt?window.__owuiFormatCoachPrompt(Qe):Qe.text,{_raw:!0});if(!pt||pt.status!=="submitted"){window.__owuiConsumeVoiceInputAudio?.();r(_srvBusy,!1)}}catch(err){window.__owuiConsumeVoiceInputAudio?.();r(_srvBusy,!1);throw err}}',
+        "G4 direct raw input_audio gated by Native Audio workflow checkbox",
     )
     content = _replace_once(
         content,

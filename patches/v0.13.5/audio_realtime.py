@@ -369,6 +369,58 @@ class CallProtocol:
                 'type': 'session.update',
                 'session': {'audio': {'output': out_cfg}},
             }
+        if kind == 'bridge.tts_config' and set(event) <= {'type', 'tts_preset', 'tts_engine', 'tts_voice', 'language', 'enforce'}:
+            out_cfg = {}
+            if 'tts_preset' in event:
+                p_val = str(event.get('tts_preset') or '').strip()
+                if not p_val or p_val.lower() in {'auto', 'default'}:
+                    out_cfg['preset'] = 'auto'
+                elif _VOICE_MODEL_RE.fullmatch(p_val):
+                    out_cfg['preset'] = p_val
+                else:
+                    raise ValueError('Invalid TTS preset')
+            if 'tts_engine' in event:
+                e_val = str(event.get('tts_engine') or '').strip().lower()
+                if not e_val or e_val in {'auto', 'default'}:
+                    out_cfg['engine'] = 'auto'
+                elif _TTS_ENGINE_RE.fullmatch(e_val):
+                    out_cfg['engine'] = e_val
+                else:
+                    raise ValueError('Invalid TTS engine')
+            if 'tts_voice' in event:
+                v_raw = event.get('tts_voice')
+                v_val = str(v_raw or '').strip() if v_raw is not None else ''
+                if not v_val or v_val.lower() in {'auto', 'default'}:
+                    out_cfg['voice'] = 'auto'
+                elif _TTS_VOICE_RE.fullmatch(v_val):
+                    out_cfg['voice'] = v_val
+                else:
+                    raise ValueError('Invalid TTS voice')
+            if 'language' in event:
+                l_val = str(event.get('language') or '').strip().lower()
+                if not l_val or l_val in {'auto', 'detect', 'automatic'}:
+                    out_cfg['language'] = 'auto'
+                elif _STT_LANG_RE.fullmatch(l_val):
+                    out_cfg['language'] = l_val
+                else:
+                    raise ValueError('Invalid TTS language code')
+            if 'enforce' in event:
+                eff_l = out_cfg.get('language', '')
+                out_cfg['enforce'] = bool(event.get('enforce')) and bool(eff_l) and eff_l != 'auto'
+            if not out_cfg:
+                return []
+            return {
+                'type': 'session.update',
+                'session': {'audio': {'output': out_cfg}},
+            }
+        if kind == 'bridge.audio_input_mode' and set(event) <= {'type', 'mode'}:
+            raw_mode = str(event.get('mode') or '').strip().lower()
+            if raw_mode not in {'raw_audio', 'transcript_only'}:
+                raise ValueError('Invalid audio input mode')
+            return {
+                'type': 'session.update',
+                'session': {'audio': {'input': {'mode': raw_mode}}},
+            }
         if kind == 'bridge.ask_user.submit' and set(event) == {'type', 'call_id', 'status', 'answers'}:
             call_id = event.get('call_id')
             if not isinstance(call_id, str) or call_id not in self.ask_user_calls:
@@ -1641,6 +1693,10 @@ async def realtime_call(ws: WebSocket):
 
         raw_stt_model = str(auth.get('stt_model') or ws.headers.get('x-stt-model') or '').strip()
         stt_model = raw_stt_model if (raw_stt_model and _STT_MODEL_RE.fullmatch(raw_stt_model)) else None
+        raw_audio_in_mode = str(auth.get('audio_input_mode') or ws.headers.get('x-audio-input-mode') or '').strip().lower()
+        audio_input_mode = (
+            raw_audio_in_mode if raw_audio_in_mode in {'raw_audio', 'transcript_only'} else None
+        )
 
         protocol = CallProtocol(
             model_info.meta.voice_avatar.gestures if model_info and model_info.meta.voice_avatar else (),
@@ -1730,6 +1786,8 @@ async def realtime_call(ws: WebSocket):
                     headers['X-STT-Profile'] = stt_profile
                 if stt_model:
                     headers['X-STT-Model'] = stt_model
+                if audio_input_mode:
+                    headers['X-Audio-Input-Mode'] = audio_input_mode
                 if selected_chat_model and not agent_model:
                     headers['X-Chat-Model'] = selected_chat_model
                 session = await get_session()
@@ -1801,6 +1859,7 @@ async def realtime_call(ws: WebSocket):
                             'interrupt_response': False,
                             'create_response': False,
                         },
+                        **({'mode': audio_input_mode} if audio_input_mode else {}),
                         **(config.get('audio.realtime.input_params') or {}),
                     },
                     'output': {

@@ -51,6 +51,7 @@ def _load_audio_modules():
     fake_session = MagicMock()
     _stub("aiohttp", {"WSMsgType": types.SimpleNamespace(TEXT=1, BINARY=2), "ClientTimeout": lambda **kw: kw, "ClientConnectionResetError": ConnectionError})
     _stub("fastapi", {"APIRouter": lambda: _DummyRtRouter(), "WebSocket": object, "WebSocketDisconnect": RuntimeError})
+    _stub("fastapi.security", {"HTTPAuthorizationCredentials": object})
     _stub("pydantic", {"BaseModel": object, "Field": lambda *a, **k: None})
     _stub("open_webui", {})
     _stub("open_webui.config", {"Config": _FakeConfig, "BYPASS_ADMIN_ACCESS_CONTROL": True, "DEFAULT_REALTIME_CALL_PROMPT_TEMPLATE": "default"})
@@ -943,7 +944,13 @@ console.log("COACH_LANG_NODE_OK");
         self.assertIn("direct microphone audio", src)
         b1_src = (PATCHES_V0135 / "B1EqPYAs.js").read_text(encoding="utf-8")
         self.assertIn("owui:voice-transcript-update", b1_src)
-        self.assertIn("if(!_auCur()&&!_auBlk()&&!_needsCoachWait&&window.__owuiModelSupportsRawAudio?.(_actLlm))", b1_src)
+        self.assertIn("_useNativeAudio=Boolean(window.__owuiModelSupportsRawAudio?.(_actLlm)&&window.__owuiIsNativeAudioWorkflowEnabled?.())", b1_src)
+        self.assertIn("if(!_auCur()&&!_auBlk()&&!_needsCoachWait&&_useNativeAudio)", b1_src)
+        self.assertIn('data-testid="call-lock-controls"', b1_src)
+        self.assertIn('data-testid="call-native-audio"', b1_src)
+        self.assertIn("if(_wasRec){r(z,!1);Ie=!0;r(D,!0);te&&te.state===\"recording\"&&te.stop()}", b1_src)
+        self.assertIn('this.muted&&(this.send({type:this.connected?"input_audio_buffer.commit":"input_audio_buffer.clear"}),this.flush())', b1_src)
+        self.assertNotIn('!e(fe)&&e(gt)&&(r(gt,!1),e(D)&&r(D,!1))', b1_src)
 
     def test_standard_voice_raw_audio_helpers_gate_on_model_capability(self):
         import shutil
@@ -997,6 +1004,101 @@ console.log(JSON.stringify({{
         self.assertTrue(data["omniHasData"])
         self.assertTrue(data["stagedMatch"])
         self.assertIsNone(data["consumedSecond"])
+
+    def test_lock_and_native_audio_workflow_helpers_and_realtime_commands(self):
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node binary unavailable")
+        script = f"""
+import assert from "node:assert/strict";
+const ls = new Map();
+globalThis.window = globalThis;
+globalThis.localStorage = {{
+  token: "tok",
+  getItem: k => ls.has(k) ? ls.get(k) : null,
+  setItem: (k, v) => ls.set(k, String(v))
+}};
+const makeVisEl = () => ({{ disabled: false, checked: false, querySelectorAll() {{ return []; }}, classList: {{ s: new Set(["hidden"]), toggle(c, v) {{ v ? this.s.add(c) : this.s.delete(c); }} }}, style: {{ display: "none" }} }});
+const coachWrap = makeVisEl(), sttPill = makeVisEl(), ttsPill = makeVisEl(), syncBtn = makeVisEl(), lockWrap = makeVisEl();
+const lockCb = makeVisEl(), nativeWrap = makeVisEl(), nativeCb = makeVisEl(), selWrap = makeVisEl(), loadBtn = makeVisEl(), toggleBtn = makeVisEl();
+const selEl = {{ tag: "select", value: "", disabled: false, options: [], children: [], classList: {{ toggle() {{}} }}, style: {{}}, appendChild(c){{this.children.push(c)}}, replaceChildren(){{this.children=[]}} }};
+const rtSel = {{ disabled: false }};
+globalThis.document = {{
+  createElement: () => ({{ classList: {{ toggle() {{}} }}, style: {{}} }}),
+  getElementById: id => id === "speech-coach-live-container" ? coachWrap : null,
+}};
+{s9.VOICE_LLM_HELPER_JS}
+
+// Defaults: Lock is enabled (true), Native Audio workflow is enabled (true)
+assert.equal(window.__owuiGetVoiceControlsLockEnabled(), true);
+assert.equal(window.__owuiIsNativeAudioWorkflowEnabled(), true);
+assert.equal(window.__owuiShouldLockVoiceControls(false), false);
+assert.equal(window.__owuiShouldLockVoiceControls(true), true);
+
+const snap = {{
+  ready: true, status: "ready", active_model: "qwen3-omni", selected_model: "qwen3-omni",
+  eligible_models: [
+    {{ id: "qwen3-omni", display_name: "Qwen3 Omni", raw_audio_input: true }},
+    {{ id: "glm-4.7-flash", display_name: "GLM 4.7", raw_audio_input: false }},
+  ]
+}};
+window.__owuiVoiceLlmSnap = snap;
+
+// When active model has raw_audio_input=true, nativeWrap becomes visible & checked by default
+window.__owuiSyncVoiceLlmControls(
+  {{ selWrap, selEl, loadBtn, toggleBtn, lockWrap, lockCb, nativeWrap, nativeCb }},
+  snap,
+  {{ selectedModel: "qwen3-omni", activeModel: "qwen3-omni", listening: true, mode: "realtime" }}
+);
+assert.equal(nativeWrap.style.display, "inline-flex");
+assert.equal(nativeCb.checked, true);
+assert.equal(lockCb.checked, true);
+assert.equal(window.__owuiGetRealtimeAudioInputMode("qwen3-omni"), "raw_audio");
+
+// Switching native workflow off selects transcript_only (stt->model->tts)
+window.__owuiSetNativeAudioWorkflowEnabled(false);
+assert.equal(window.__owuiIsNativeAudioWorkflowEnabled(), false);
+assert.equal(window.__owuiGetRealtimeAudioInputMode("qwen3-omni"), "transcript_only");
+
+// Switching active model to non-native audio hides nativeWrap
+window.__owuiSyncVoiceLlmControls(
+  {{ selWrap, selEl, loadBtn, toggleBtn, lockWrap, lockCb, nativeWrap, nativeCb }},
+  {{ ...snap, active_model: "glm-4.7-flash" }},
+  {{ selectedModel: "glm-4.7-flash", activeModel: "glm-4.7-flash", listening: false, mode: "standard" }}
+);
+assert.equal(nativeWrap.style.display, "none");
+
+// Feature visibility shows lockWrap when STT/TTS/Coach exists and hides if none supported
+window.__owuiSyncVoiceFeatureDom({{ sttPill, ttsPill, syncBtn, lockWrap }}, {{ features: {{ stt_selection: true, tts_selection: false, speech_coach: false }} }}, false);
+assert.equal(lockWrap.style.display, "inline-flex");
+window.__owuiSyncVoiceFeatureDom({{ sttPill, ttsPill, syncBtn, lockWrap }}, {{ features: {{ stt_selection: false, tts_selection: false, speech_coach: false }} }}, false);
+assert.equal(lockWrap.style.display, "none");
+
+// Unlocking Lock mid-conversation keeps Lock checkbox & rtSel behavior decoupled cleanly
+window.__owuiSetVoiceControlsLockEnabled(false);
+assert.equal(window.__owuiShouldLockVoiceControls(true), false);
+window.__owuiApplyVoiceLockDom(false, {{ sttSel: selEl, rtSel, rtLive: true, lockCb, nativeCb }});
+assert.equal(selEl.disabled, false);
+assert.equal(rtSel.disabled, true);
+assert.equal(lockCb.disabled, false);
+assert.equal(nativeCb.disabled, false);
+console.log("LOCK_NATIVE_WORKFLOW_OK");
+"""
+        proc = subprocess.run([node_bin, "--input-type=module", "-e", script], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertIn("LOCK_NATIVE_WORKFLOW_OK", proc.stdout)
+
+        # Verify audio_realtime.py CallProtocol accepts bridge.tts_config & bridge.audio_input_mode
+        rt_mod, _ = _load_audio_modules()
+        proto = rt_mod.CallProtocol((), enable_ask_user=True, transcription_model="whisper-1")
+        cmd_raw = proto.command({"type": "bridge.audio_input_mode", "mode": "raw_audio"})
+        self.assertEqual(cmd_raw, {"type": "session.update", "session": {"audio": {"input": {"mode": "raw_audio"}}}})
+        cmd_stt = proto.command({"type": "bridge.audio_input_mode", "mode": "transcript_only"})
+        self.assertEqual(cmd_stt, {"type": "session.update", "session": {"audio": {"input": {"mode": "transcript_only"}}}})
+        with self.assertRaises(ValueError):
+            proto.command({"type": "bridge.audio_input_mode", "mode": "invalid"})
+        cmd_tts = proto.command({"type": "bridge.tts_config", "tts_engine": "kokoro", "tts_voice": "af_heart", "language": "en", "enforce": True})
+        self.assertEqual(cmd_tts, {"type": "session.update", "session": {"audio": {"output": {"engine": "kokoro", "voice": "af_heart", "language": "en", "enforce": True}}}})
 
 
 if __name__ == "__main__":
