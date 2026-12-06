@@ -1426,6 +1426,66 @@ console.log("TTS_TUNING_HELPER_OK");
                 f"Uncompiled Tailwind utility {uncompiled_tw!r} breaks Speech Coach V1 readability",
             )
 
+    def test_sync_stt_auto_sets_tts_to_auto(self):
+        bundle = (PORTABLE_ROOT / "patches" / "v0.13.5" / "B1EqPYAs.js").read_text(encoding="utf-8")
+        self.assertIn("_syncSttTtsLang=()=>window.__owuiSyncSttToTtsLang(", bundle)
+        self.assertIn("window.__owuiSyncSttToTtsLang(au.stt?.language,t0.language,", bundle)
+
+        node_bin = shutil.which("node")
+        self.assertIsNotNone(node_bin)
+        js_test = f"""
+import assert from "node:assert/strict";
+globalThis.window = globalThis;
+globalThis.localStorage = {{}};
+globalThis.document = {{ getElementById: () => null }};
+{s9.VOICE_LLM_HELPER_JS}
+
+window.__owuiAudioCapsCache = {{
+  tts_engines: [
+    {{ engine_name: "piper", display_name: "Piper", supported_languages: ["en", "fr"] }}
+  ],
+  tts_voices: [
+    {{ id: "en_US-lessac-medium", name: "Lessac", engine: "piper", language: "en" }}
+  ],
+  tts_presets: [
+    {{
+      id: "custom-tts",
+      display_name: "Custom TTS",
+      pinned_engine: "piper",
+      supported_engines: ["piper"],
+      supported_languages: ["en", "fr"],
+    }}
+  ]
+}};
+
+const calls = [];
+const errs = [];
+const setTts = async v => calls.push(v);
+const onErr = m => errs.push(m);
+
+// 1) STT=auto, TTS="fr" -> Sync sets TTS to Auto ("") without changing STT
+assert.equal(await window.__owuiSyncSttToTtsLang("", "fr", {{ preset: "custom-tts" }}, [], setTts, onErr), true);
+assert.equal(await window.__owuiSyncSttToTtsLang("auto", "en", {{}}, [], setTts, onErr), true);
+assert.deepEqual(calls, ["", ""]);
+assert.deepEqual(errs, []);
+
+// 2) STT=auto, TTS=auto -> no-op
+assert.equal(await window.__owuiSyncSttToTtsLang("auto", "", {{}}, [], setTts, onErr), false);
+assert.deepEqual(calls, ["", ""]);
+
+// 3) STT="fr" -> sets TTS to "fr" if supported, otherwise errors cleanly
+assert.equal(await window.__owuiSyncSttToTtsLang("fr", "", {{ preset: "custom-tts" }}, [], setTts, onErr), true);
+assert.deepEqual(calls, ["", "", "fr"]);
+assert.equal(await window.__owuiSyncSttToTtsLang("ja", "", {{ preset: "custom-tts" }}, [], setTts, onErr), false);
+assert.equal(errs.length, 1);
+assert.match(errs[0], /does not support language "ja"/);
+
+console.log("SYNC_STT_TO_TTS_AUTO_OK");
+"""
+        proc = subprocess.run([node_bin, "--input-type=module", "-e", js_test], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertIn("SYNC_STT_TO_TTS_AUTO_OK", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

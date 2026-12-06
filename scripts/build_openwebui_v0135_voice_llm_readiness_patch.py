@@ -254,6 +254,14 @@ VOICE_LLM_HELPER_JS = (
     'window.__owuiSetVisible(dom?.tuneReset,as0||ap0,"inline-flex");'
     'if(dom?.spEl){const sv=window.__owuiNormTtsNum(curSp,0.25,4)??tCas?.defaultSpeed??1;if(Math.abs(Number(dom.spEl.value)-sv)>0.001)dom.spEl.value=String(sv);if(dom.spVal)dom.spVal.textContent=`${Number(sv).toFixed(2).replace(/\\.00$/,".0").replace(/(\\.[1-9])0$/,"$1")}x`}'
     'if(dom?.ptEl){const pv=window.__owuiNormTtsNum(curPt,0.5,2)??tCas?.defaultPitch??1;if(Math.abs(Number(dom.ptEl.value)-pv)>0.001)dom.ptEl.value=String(pv);if(dom.ptVal)dom.ptVal.textContent=`${Number(pv).toFixed(2).replace(/\\.00$/,".0").replace(/(\\.[1-9])0$/,"$1")}x`}};'
+    'window.__owuiSyncSttToTtsLang=async(sttLang,ttsLang,ttsMeta,fbArr,setTtsLang,onErr)=>{'
+    'const sL=_nLang(sttLang),tL=_nLang(ttsLang),cp=window.__owuiAudioCapsCache;'
+    'if(sL){if(!window.__owuiNormTtsId(ttsMeta?.preset)&&!window.__owuiNormTtsEng(ttsMeta?.engine)){onErr?.("Select a TTS preset or engine before syncing language");return !1}'
+    'const cas=window.__owuiGetTtsCascadeMeta(cp,{preset:ttsMeta?.preset,engine:ttsMeta?.engine,language:sL,voice:ttsMeta?.voice},fbArr);'
+    'if(cas.capsLoaded&&cas.nextLang!==sL){onErr?.(`Selected TTS engine/preset does not support language "${sL}"`);return !1}'
+    'await setTtsLang(sL);return !0}'
+    'if(tL){await setTtsLang("");return !0}'
+    'return !1};'
     'window.__owuiIsLegacyLlmSnap=sn=>Boolean(sn&&(sn._legacy_gateway||sn.llm_selection_supported===!1||(sn.status==="unavailable"&&sn.error?.code==="gateway_unconfigured")));'
     'window.__owuiSyncVoiceLlmControls=(dom,sn,st)=>{const{selWrap,selEl,loadBtn,toggleBtn}=dom||{};const cfg=st||{};'
     'const _wrapP=dom?.wrapEl||selWrap?.parentElement||null;'
@@ -607,13 +615,7 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         '_setTtsPitch=v=>_updG4Tts({gatewayPitch:v}),'
         '_resetTtsTuning=()=>_updG4Tts({resetTuning:!0}),'
         '_setTtsEnforce=async v0=>{const chk=Boolean(v0);r(_ttsEnforce,chk);const tl=_sttNorm(e(_ttsLocal));me()?.setTtsLanguage?.(tl||"auto",tl?chk:!1);await _persistAudio({tts:{enforceLanguage:chk}})},'
-        '_syncSttTtsLang=async()=>{const sL=_sttNorm(e(_sttLocal)),tL=_sttNorm(e(_ttsLocal)),cp=window.__owuiAudioCapsCache;'
-        'if(sL){if(!e(_ttsPresetLocal)&&!e(_ttsEngineLocal)){Nt.error("Select a TTS preset or engine before syncing language");return}'
-        'const cas=window.__owuiGetTtsCascadeMeta(cp,{preset:e(_ttsPresetLocal),engine:e(_ttsEngineLocal),language:sL,voice:e(_ttsVoiceLocal)},_TTS_LANGS);'
-        'if(cas.capsLoaded&&cas.nextLang!==sL){Nt.error(`Selected TTS engine/preset does not support language "${sL}"`);return}await _setTtsLang(sL)}'
-        'else if(tL){const mv0=_effSttModel(cp);if(!mv0){Nt.error("Select an STT preset or model before syncing language");return}'
-        'const sm=window.__owuiApplySttCascade(cp,mv0,tL,_STT_LANGS);'
-        'if(sm.capsLoaded&&sm.nextLang!==tL){Nt.error(`Selected STT model does not support language "${tL}"`);return}await _setSttLang(tL)}},'
+        '_syncSttTtsLang=()=>window.__owuiSyncSttToTtsLang(e(_sttLocal),e(_ttsLocal),{preset:e(_ttsPresetLocal),engine:e(_ttsEngineLocal),voice:e(_ttsVoiceLocal)},_TTS_LANGS,_setTtsLang,m=>Nt.error(m)),'
     )
     content = _replace_once(content, old_g4_setters, new_g4_setters, "G4 STT/TTS cascade setters + Sync guard")
 
@@ -850,13 +852,7 @@ def apply_voice_llm_readiness_patch(content: str) -> str:
         '_setRtTtsPitch=v0=>_updRtTts({gatewayPitch:v0}),'
         '_resetRtTtsTuning=()=>_updRtTts({resetTuning:!0}),'
         '_setRtTtsEnf=async chk=>{const tl=_rtN(_rtSt()?.audio?.tts?.language),ev=Boolean(chk);C()?.setTtsLanguage?.(tl||"auto",tl?ev:!1);await _persistRt({tts:{enforceLanguage:ev}})},'
-        '_syncRtLangs=async()=>{const au=_rtSt()?.audio||{},t0=au.tts||{},sL=_rtN(au.stt?.language),tL=_rtN(t0.language),cp=window.__owuiAudioCapsCache;'
-        'if(sL){if(!window.__owuiNormTtsId(t0.gatewayPreset)&&!window.__owuiNormTtsEng(t0.gatewayEngine)){Nt.error("Select a TTS preset or engine before syncing language");return}'
-        'const cas=window.__owuiGetTtsCascadeMeta(cp,{preset:t0.gatewayPreset,engine:t0.gatewayEngine,language:sL,voice:t0.gatewayVoice},_rtL);'
-        'if(cas.capsLoaded&&cas.nextLang!==sL){Nt.error(`Selected TTS engine/preset does not support language "${sL}"`);return}await _setRtTts(sL)}'
-        'else if(tL){const mv0=_effRtSttModel(cp);if(!mv0){Nt.error("Select an STT preset or model before syncing language");return}'
-        'const sm=window.__owuiApplySttCascade(cp,mv0,tL,_rtL);'
-        'if(sm.capsLoaded&&sm.nextLang!==tL){Nt.error(`Selected STT model does not support language "${tL}"`);return}await _setRtStt(tL)}};'
+        '_syncRtLangs=()=>{const au=_rtSt()?.audio||{},t0=au.tts||{};return window.__owuiSyncSttToTtsLang(au.stt?.language,t0.language,{preset:t0.gatewayPreset,engine:t0.gatewayEngine,voice:t0.gatewayVoice},_rtL,_setRtTts,m=>Nt.error(m))};'
     )
     content = _replace_once(content, old_t3_setters, new_t3_setters, "t3 STT/TTS cascade setters + Sync guard")
 
