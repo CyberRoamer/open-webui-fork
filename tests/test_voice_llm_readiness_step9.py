@@ -1290,7 +1290,7 @@ console.log("SUBTITLE_SYNC_OK");
 import assert from "node:assert/strict";
 globalThis.window = globalThis;
 globalThis.localStorage = {{}};
-globalThis.document = {{}};
+globalThis.document = {{ getElementById: () => null }};
 {s9.VOICE_LLM_HELPER_JS}
 
 const caps = {{
@@ -1349,11 +1349,82 @@ const capsVoicesFallback = {{
 const m3 = window.__owuiGetTtsCascadeMeta(capsVoicesFallback, {{ engine: "qwen3_tts", language: "en", voice: "qwen-v1" }}, []);
 assert.equal(m3.defaultSpeed, 1.05);
 assert.equal(m3.defaultPitch, 1.15);
+
+const mkEl = () => ({{ style: {{ display: "" }}, value: "", textContent: "", disabled: false, classList: {{ toggle: () => {{}} }} }});
+const domSpeedOnly = {{ spWrap: mkEl(), ptWrap: mkEl(), tuneReset: mkEl(), spEl: mkEl(), spVal: mkEl(), ptEl: mkEl(), ptVal: mkEl() }};
+window.__owuiSyncTtsTuningUi(domSpeedOnly, m1, null, null);
+assert.equal(domSpeedOnly.spWrap.style.display, "inline-flex");
+assert.equal(domSpeedOnly.ptWrap.style.display, "none");
+assert.equal(domSpeedOnly.tuneReset.style.display, "inline-flex");
+assert.equal(domSpeedOnly.spEl.value, "1.3");
+assert.equal(domSpeedOnly.spVal.textContent, "1.3x");
+
+const domBoth = {{ spWrap: mkEl(), ptWrap: mkEl(), tuneReset: mkEl(), spEl: mkEl(), spVal: mkEl(), ptEl: mkEl(), ptVal: mkEl() }};
+window.__owuiSyncTtsTuningUi(domBoth, m2, null, null);
+assert.equal(domBoth.spWrap.style.display, "inline-flex");
+assert.equal(domBoth.ptWrap.style.display, "inline-flex");
+assert.equal(domBoth.tuneReset.style.display, "inline-flex");
+assert.equal(domBoth.spEl.value, "1.2");
+assert.equal(domBoth.spVal.textContent, "1.2x");
+assert.equal(domBoth.ptEl.value, "1.15");
+assert.equal(domBoth.ptVal.textContent, "1.15x");
+
+const domNone = {{ spWrap: mkEl(), ptWrap: mkEl(), tuneReset: mkEl() }};
+window.__owuiSyncTtsTuningUi(domNone, {{ allowSpeed: false, allowPitch: false }}, null, null);
+assert.equal(domNone.spWrap.style.display, "none");
+assert.equal(domNone.ptWrap.style.display, "none");
+assert.equal(domNone.tuneReset.style.display, "none");
+
+const lockBtn = mkEl();
+window.__owuiApplyVoiceLockDom(true, {{ ttsTuneReset: lockBtn }});
+assert.equal(lockBtn.disabled, true);
+window.__owuiApplyVoiceLockDom(false, {{ ttsTuneReset: lockBtn }});
+assert.equal(lockBtn.disabled, false);
 console.log("TTS_TUNING_HELPER_OK");
 """
         proc = subprocess.run([node_bin, "--input-type=module", "-e", js_test], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
         self.assertIn("TTS_TUNING_HELPER_OK", proc.stdout)
+
+    def test_tts_reset_button_and_speech_coach_contrast_styles(self):
+        import build_openwebui_v0135_speech_coach_v2_patch as sc2  # noqa: E402
+
+        bundle = (PORTABLE_ROOT / "patches" / "v0.13.5" / "B1EqPYAs.js").read_text(encoding="utf-8")
+        for token in (
+            'data-testid="call-tts-tune-reset"',
+            "_resetTtsTuning",
+            "_resetRtTtsTuning",
+            "resetTuning",
+            "ttsTuneReset",
+            "style=\"${th.neutralPill}\"",
+            "style=\"${currentInlineStyle}\"",
+            "style=\"${th.cards.interactive}\"",
+            'box.setAttribute?.("style", fbStyle)',
+        ):
+            self.assertIn(token, bundle, f"Expected {token!r} in patched B1EqPYAs.js")
+
+        v1_start = bundle.index("/*OWUI_SPEECH_COACH_V1*/")
+        v1_end = bundle.index(sc2.V2_RUNTIME_END_ANCHOR, v1_start) + len(sc2.V2_RUNTIME_END_ANCHOR)
+        coach_runtime = bundle[v1_start:v1_end]
+        sc1_src = (SCRIPTS_DIR / "build_openwebui_v0135_speech_coach_patch.py").read_text(encoding="utf-8")
+        for uncompiled_tw in (
+            "dark:bg-blue-950/40",
+            "dark:bg-amber-950/40",
+            "dark:bg-emerald-950/40",
+            "dark:text-blue-300",
+            "dark:text-amber-300",
+            "dark:text-emerald-300",
+        ):
+            self.assertNotIn(
+                uncompiled_tw,
+                coach_runtime,
+                f"Uncompiled Tailwind utility {uncompiled_tw!r} breaks Speech Coach readability",
+            )
+            self.assertNotIn(
+                uncompiled_tw,
+                sc1_src,
+                f"Uncompiled Tailwind utility {uncompiled_tw!r} breaks Speech Coach V1 readability",
+            )
 
 
 if __name__ == "__main__":

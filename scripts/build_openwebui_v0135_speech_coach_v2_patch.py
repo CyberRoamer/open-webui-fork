@@ -581,39 +581,65 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
             : _scGetLangLabel(effLang);
         const langObj = { name: langDisplay };
 
+        const th = (() => {
+            const dk = typeof document !== "undefined" && Boolean(
+                document.documentElement?.classList?.contains("dark") || document.body?.classList?.contains("dark")
+            );
+            return {
+                dk,
+                neutralPill: dk ? "background-color:#1f2937;color:#f3f4f6;border-color:#374151;" : "background-color:#f3f4f6;color:#111827;border-color:#d1d5db;",
+                modes: {
+                    passive: dk ? "background-color:#1e3a8a;color:#dbeafe;border-color:#3b82f6;" : "background-color:#dbeafe;color:#1e3a8a;border-color:#93c5fd;",
+                    interactive: dk ? "background-color:#064e3b;color:#d1fae5;border-color:#10b981;" : "background-color:#d1fae5;color:#065f46;border-color:#6ee7b7;",
+                    practice: dk ? "background-color:#78350f;color:#fef3c7;border-color:#f59e0b;" : "background-color:#fef3c7;color:#78350f;border-color:#fcd34d;",
+                },
+                cards: {
+                    practice: dk ? "background-color:rgba(120,53,15,0.55);border-color:rgba(245,158,11,0.45);color:#fef3c7;" : "background-color:#fffbeb;border-color:#fcd34d;color:#78350f;",
+                    interactive: dk ? "background-color:rgba(6,78,59,0.55);border-color:rgba(16,185,129,0.45);color:#d1fae5;" : "background-color:#ecfdf5;border-color:#6ee7b7;color:#064e3b;",
+                    passive: dk ? "background-color:rgba(30,58,138,0.55);border-color:rgba(59,130,246,0.45);color:#dbeafe;" : "background-color:#eff6ff;border-color:#93c5fd;color:#1e3a8a;",
+                },
+                headers: {
+                    practice: dk ? "color:#fcd34d;" : "color:#b45309;",
+                    interactive: dk ? "color:#6ee7b7;" : "color:#047857;",
+                    passive: dk ? "color:#93c5fd;" : "color:#1d4ed8;",
+                },
+                refText: dk ? "color:#f9fafb;" : "color:#111827;",
+                bodyText: dk ? "color:#e5e7eb;" : "color:#1f2937;",
+                mutedText: dk ? "color:#9ca3af;" : "color:#4b5563;",
+                nextBtn: dk ? "background-color:#374151;color:#f3f4f6;border-color:#4b5563;" : "background-color:#e5e7eb;color:#111827;border-color:#d1d5db;",
+                badge: dk ? "background-color:rgba(16,185,129,0.22);color:#a7f3d0;" : "background-color:rgba(16,185,129,0.16);color:#065f46;",
+            };
+        })();
+
         if (!enabled) {
             container.innerHTML = `
                 <div class="flex items-center gap-2">
                     <button type="button" id="speech-coach-toggle-btn"
-                        class="px-3 py-1.5 text-xs rounded-full bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white transition flex items-center gap-1.5 border border-gray-200 dark:border-gray-700 shadow-sm cursor-pointer">
+                        style="${th.neutralPill}"
+                        class="px-3 py-1.5 text-xs rounded-full transition flex items-center gap-1.5 border shadow-sm cursor-pointer">
                         <span>🎓</span>
-                        <span>${_scEsc(ui.speechCoach)}: <strong class="text-gray-500">${_scEsc(ui.off)}</strong></span>
+                        <span>${_scEsc(ui.speechCoach)}: <strong style="color:inherit;">${_scEsc(ui.off)}</strong></span>
                     </button>
                 </div>
             `;
         } else {
-            const modeColors = {
-                passive: "bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800",
-                interactive: "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800",
-                practice: "bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800",
-            };
-            const currentStyle = modeColors[mode] || modeColors.interactive;
+            const currentInlineStyle = th.modes[mode] || th.modes.interactive;
             const modeNames = { passive: ui.passive, interactive: ui.interactive, practice: ui.practice };
             const coachBadge = window.__speech_coach_target_source === "coach"
-                ? `<span class="ml-1.5 px-1.5 py-0.5 text-[10px] rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold">${_scEsc(ui.updatedByCoach)}</span>`
+                ? `<span style="${th.badge}" class="ml-1.5 px-1.5 py-0.5 text-[10px] rounded-full font-semibold">${_scEsc(ui.updatedByCoach)}</span>`
                 : "";
 
             let modeBodyHtml = "";
             if (mode === "practice") {
                 modeBodyHtml = `
-                    <div class="w-full bg-amber-500/10 border border-amber-500/20 rounded-xl p-2.5 text-center mt-1">
-                        <div class="text-[11px] text-amber-600 dark:text-amber-400 font-medium">${_scEsc(ui.targetPhrase)} (${_scEsc(langObj.name)}):${coachBadge}</div>
-                        <div class="text-sm font-semibold text-gray-900 dark:text-gray-100 mt-0.5" data-testid="speech-coach-target-phrase">"${_scEsc(refText)}"</div>
+                    <div style="${th.cards.practice}" class="w-full border rounded-xl p-2.5 text-center mt-1">
+                        <div style="${th.headers.practice}" class="text-[11px] font-medium">${_scEsc(ui.targetPhrase)} (${_scEsc(langObj.name)}):${coachBadge}</div>
+                        <div style="${th.refText}" class="text-sm font-semibold mt-0.5" data-testid="speech-coach-target-phrase">"${_scEsc(refText)}"</div>
                         <div class="flex items-center justify-center gap-2 mt-2">
-                            <button type="button" id="speech-coach-listen-btn" class="px-2.5 py-1 text-xs rounded-lg bg-amber-500 text-white font-medium hover:bg-amber-600 transition flex items-center gap-1 cursor-pointer">
+                            <button type="button" id="speech-coach-listen-btn" style="background-color:#d97706;color:#ffffff;" class="px-2.5 py-1 text-xs rounded-lg font-medium hover:opacity-90 transition flex items-center gap-1 cursor-pointer">
                                 <span>🔊</span> <span>${_scEsc(ui.listenExample)}</span>
                             </button>
-                            <button type="button" id="speech-coach-next-btn" class="px-2.5 py-1 text-xs rounded-lg bg-gray-200 dark:bg-gray-800 text-gray-800 dark:text-gray-200 hover:bg-gray-300 transition cursor-pointer">
+                            <button type="button" id="speech-coach-next-btn" style="${th.nextBtn}" class="px-2.5 py-1 text-xs rounded-lg border transition cursor-pointer">
                                 <span>${_scEsc(ui.nextPhrase)}</span>
                             </button>
                         </div>
@@ -622,25 +648,25 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
                 `;
             } else if (mode === "interactive") {
                 modeBodyHtml = `
-                    <div class="w-full bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-2 text-left mt-1">
-                        <div class="flex items-center justify-between text-[11px] text-emerald-700 dark:text-emerald-300 font-medium">
+                    <div style="${th.cards.interactive}" class="w-full border rounded-xl p-2 text-left mt-1">
+                        <div style="${th.headers.interactive}" class="flex items-center justify-between text-[11px] font-medium">
                             <span>${_scEsc(ui.interactiveCoach)} (${_scEsc(langObj.name)})</span>
-                            <span class="opacity-75">${_scEsc(ui.liveFluency)}</span>
+                            <span style="opacity:0.85;">${_scEsc(ui.liveFluency)}</span>
                         </div>
-                        <div id="speech-coach-feedback-box" class="mt-1.5 text-xs text-gray-700 dark:text-gray-200">
-                            <span class="text-[11px] opacity-75">${_scEsc(ui.interactiveHint)}</span>
+                        <div id="speech-coach-feedback-box" style="${th.bodyText}" class="mt-1.5 text-xs">
+                            <span class="text-[11px]" style="opacity:0.85;">${_scEsc(ui.interactiveHint)}</span>
                         </div>
                     </div>
                 `;
             } else {
                 modeBodyHtml = `
-                    <div class="w-full bg-blue-500/10 border border-blue-500/20 rounded-xl p-2 text-left mt-1">
-                        <div class="flex items-center justify-between text-[11px] text-blue-700 dark:text-blue-300 font-medium">
+                    <div style="${th.cards.passive}" class="w-full border rounded-xl p-2 text-left mt-1">
+                        <div style="${th.headers.passive}" class="flex items-center justify-between text-[11px] font-medium">
                             <span>${_scEsc(ui.passiveMetrics)} (${_scEsc(langObj.name)})</span>
-                            <button type="button" id="speech-coach-reset-stats-btn" class="text-[10px] underline opacity-80 hover:opacity-100 cursor-pointer">${_scEsc(ui.reset)}</button>
+                            <button type="button" id="speech-coach-reset-stats-btn" style="color:inherit;" class="text-[10px] underline opacity-85 hover:opacity-100 cursor-pointer">${_scEsc(ui.reset)}</button>
                         </div>
-                        <div id="speech-coach-feedback-box" class="mt-1.5 text-xs text-gray-700 dark:text-gray-200">
-                            <span class="text-[11px] opacity-75">${_scEsc(ui.passiveHint)}</span>
+                        <div id="speech-coach-feedback-box" style="${th.bodyText}" class="mt-1.5 text-xs">
+                            <span class="text-[11px]" style="opacity:0.85;">${_scEsc(ui.passiveHint)}</span>
                         </div>
                     </div>
                 `;
@@ -650,17 +676,20 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
                 <div class="flex flex-col items-center gap-1.5 w-full">
                     <div class="flex items-center gap-1.5 flex-wrap justify-center">
                         <button type="button" id="speech-coach-toggle-btn"
-                            class="px-3 py-1.5 text-xs rounded-full ${currentStyle} border font-medium flex items-center gap-1.5 transition shadow-sm cursor-pointer">
+                            style="${currentInlineStyle}"
+                            class="px-3 py-1.5 text-xs rounded-full border font-medium flex items-center gap-1.5 transition shadow-sm cursor-pointer">
                             <span>🎓</span>
                             <span>${_scEsc(ui.coach)}: <strong>${_scEsc(modeNames[mode] || mode)}</strong></span>
                         </button>
                         <span id="speech-coach-lang-btn" title="${_scEsc(isAuto ? 'Follows STT language (Auto / detected)' : 'Follows STT language')}"
-                            class="px-2.5 py-1.5 text-xs rounded-full bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 flex items-center gap-1 select-none">
+                            style="${th.neutralPill}"
+                            class="px-2.5 py-1.5 text-xs rounded-full border flex items-center gap-1 select-none">
                             <span>🌐</span>
                             <span>${_scEsc(langObj.name)}</span>
                         </span>
                         <button type="button" id="speech-coach-mode-btn"
-                            class="px-2.5 py-1.5 text-xs rounded-full bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 border border-gray-200 dark:border-gray-700 transition cursor-pointer">
+                            style="${th.neutralPill}"
+                            class="px-2.5 py-1.5 text-xs rounded-full border transition cursor-pointer">
                             <span>⚙️ ${_scEsc(ui.switchMode)}</span>
                         </button>
                     </div>
@@ -781,6 +810,14 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
             ? metrics.filler_words.length
             : (Array.isArray(analysis.fluency?.filler_words) ? analysis.fluency.filler_words.length : 0);
 
+        const dk = typeof document !== "undefined" && Boolean(
+            document.documentElement?.classList?.contains("dark") || document.body?.classList?.contains("dark")
+        );
+        const fbStyle = dk
+            ? "background-color:rgba(17,24,39,0.92);color:#f3f4f6;border-color:#374151;"
+            : "background-color:rgba(255,255,255,0.96);color:#111827;border-color:#d1d5db;";
+        const mutedStyle = dk ? "color:#9ca3af;" : "color:#4b5563;";
+
         if (mode === "practice") {
             const pron = analysis.pronunciation || {};
             const acc = pron.accuracy_score != null ? Math.round(pron.accuracy_score * 100) : 100;
@@ -797,18 +834,24 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
             const tips = Array.isArray(pron.phonetic_tips) ? pron.phonetic_tips : [];
             const sug = Array.isArray(analysis.practice_suggestions) ? analysis.practice_suggestions : [];
             const tipText = (tips.length > 0 && tips[0]?.tip) ? tips[0].tip : (sug[0] || "");
+            const focusStyle = dk ? "color:#fcd34d;" : "color:#92400e;";
+            const tipStyle = dk ? "color:#fde68a;" : "color:#78350f;";
+            const accStyle = acc >= 80
+                ? (dk ? "color:#34d399;" : "color:#047857;")
+                : (dk ? "color:#fbbf24;" : "color:#b45309;");
             const flaggedHtml = focusItems.length
-                ? `<div class="mt-1 text-[11px] text-amber-700 dark:text-amber-300"><strong>${_scEsc(ui.focusWords)}:</strong> ${_scEsc(focusItems.join(", "))}</div>`
+                ? `<div style="${focusStyle}" class="mt-1 text-[11px]"><strong>${_scEsc(ui.focusWords)}:</strong> ${_scEsc(focusItems.join(", "))}</div>`
                 : "";
             const tipsHtml = tipText
-                ? `<div class="mt-1 text-[11px] text-amber-800 dark:text-amber-200"><strong>${_scEsc(ui.tip)}:</strong> ${_scEsc(tipText)}</div>`
+                ? `<div style="${tipStyle}" class="mt-1 text-[11px]"><strong>${_scEsc(ui.tip)}:</strong> ${_scEsc(tipText)}</div>`
                 : "";
 
-            box.className = "mt-2 p-2 bg-white/75 dark:bg-gray-900/75 border border-gray-200 dark:border-gray-800 rounded-lg text-xs text-left block";
+            box.setAttribute?.("style", fbStyle);
+            box.className = "mt-2 p-2 border rounded-lg text-xs text-left block";
             box.innerHTML = `
                 <div class="flex items-center justify-between font-semibold">
-                    <span class="${acc >= 80 ? 'text-emerald-600' : 'text-amber-600'}">${_scEsc(ui.accuracy)}: ${acc}%</span>
-                    <span class="text-gray-500">${wpm} WPM</span>
+                    <span style="${accStyle}">${_scEsc(ui.accuracy)}: ${acc}%</span>
+                    <span style="${mutedStyle}">${wpm} WPM</span>
                 </div>
                 ${flaggedHtml}
                 ${tipsHtml}
@@ -822,17 +865,19 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
             const obs = Array.isArray(analysis.fluency?.observations) ? analysis.fluency.observations : [];
             const fb = Array.isArray(analysis.feedback) ? analysis.feedback : [];
             const note = fb[0] || obs[0] || ui.keepSpeaking;
-            const badgeCls = fluencyKey === "fluent"
-                ? "text-emerald-600 dark:text-emerald-400"
-                : (fluencyKey === "good" ? "text-blue-600 dark:text-blue-400" : "text-amber-600 dark:text-amber-400");
+            const badgeStyle = fluencyKey === "fluent"
+                ? (dk ? "color:#34d399;" : "color:#047857;")
+                : (fluencyKey === "good" ? (dk ? "color:#60a5fa;" : "color:#1d4ed8;") : (dk ? "color:#fbbf24;" : "color:#b45309;"));
+            const noteStyle = dk ? "color:#e5e7eb;" : "color:#1f2937;";
 
-            box.className = "mt-1.5 p-2 bg-white/75 dark:bg-gray-900/75 border border-emerald-500/20 rounded-lg text-xs text-left block";
+            box.setAttribute?.("style", fbStyle);
+            box.className = "mt-1.5 p-2 border rounded-lg text-xs text-left block";
             box.innerHTML = `
                 <div class="flex items-center justify-between gap-2 font-semibold flex-wrap">
-                    <span class="${badgeCls}">${_scEsc(ui.fluency)}: ${_scEsc(fluencyDisplay)}</span>
-                    <span class="text-gray-500 text-[11px]">${wpm} WPM · ${fillers} ${_scEsc(ui.fillers)} · ${pauses} ${_scEsc(ui.pauses)}</span>
+                    <span style="${badgeStyle}">${_scEsc(ui.fluency)}: ${_scEsc(fluencyDisplay)}</span>
+                    <span style="${mutedStyle}" class="text-[11px]">${wpm} WPM · ${fillers} ${_scEsc(ui.fillers)} · ${pauses} ${_scEsc(ui.pauses)}</span>
                 </div>
-                <div class="mt-1 text-[11px] text-gray-700 dark:text-gray-200">${_scEsc(note)}</div>
+                <div style="${noteStyle}" class="mt-1 text-[11px]">${_scEsc(note)}</div>
             `;
             return;
         }
@@ -841,14 +886,17 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
         const detLang = String(analysis.language?.detected || "auto").toUpperCase();
         const stats = window.__speech_coach_session_stats || { turns: 0, totalWpm: 0, totalFillers: 0, totalPauses: 0 };
         const avgWpm = stats.turns > 0 ? Math.round(stats.totalWpm / stats.turns) : wpm;
+        const passHeadStyle = dk ? "color:#60a5fa;" : "color:#1d4ed8;";
+        const passBodyStyle = dk ? "color:#d1d5db;" : "color:#374151;";
 
-        box.className = "mt-1.5 p-2 bg-white/75 dark:bg-gray-900/75 border border-blue-500/20 rounded-lg text-xs text-left block";
+        box.setAttribute?.("style", fbStyle);
+        box.className = "mt-1.5 p-2 border rounded-lg text-xs text-left block";
         box.innerHTML = `
             <div class="flex items-center justify-between gap-2 font-semibold flex-wrap">
-                <span class="text-blue-600 dark:text-blue-400">${wpm} WPM (${_scEsc(detLang)})</span>
-                <span class="text-gray-500 text-[11px]">${pauses} ${_scEsc(ui.pauses)} · ${fillers} ${_scEsc(ui.fillers)}</span>
+                <span style="${passHeadStyle}">${wpm} WPM (${_scEsc(detLang)})</span>
+                <span style="${mutedStyle}" class="text-[11px]">${pauses} ${_scEsc(ui.pauses)} · ${fillers} ${_scEsc(ui.fillers)}</span>
             </div>
-            <div class="mt-1 text-[11px] text-gray-600 dark:text-gray-300">
+            <div style="${passBodyStyle}" class="mt-1 text-[11px]">
                 ${_scEsc(ui.session)} (${stats.turns} ${_scEsc(stats.turns === 1 ? ui.turn : ui.turns)}): ${_scEsc(ui.avg)} ${avgWpm} WPM · ${stats.totalFillers} ${_scEsc(ui.fillers)} · ${stats.totalPauses} ${_scEsc(ui.pauses)}
             </div>
         `;

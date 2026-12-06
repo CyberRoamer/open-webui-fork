@@ -83,6 +83,26 @@ if (typeof window !== "undefined" && !window.__speech_coach_initialized) {
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#39;");
 
+    const _scTheme = () => {
+        const dk = typeof document !== "undefined" && Boolean(
+            document.documentElement?.classList?.contains("dark") || document.body?.classList?.contains("dark")
+        );
+        return {
+            dk,
+            neutralPill: dk ? "background-color:#1f2937;color:#f3f4f6;border-color:#374151;" : "background-color:#f3f4f6;color:#111827;border-color:#d1d5db;",
+            modes: {
+                passive: dk ? "background-color:#1e3a8a;color:#dbeafe;border-color:#3b82f6;" : "background-color:#dbeafe;color:#1e3a8a;border-color:#93c5fd;",
+                interactive: dk ? "background-color:#064e3b;color:#d1fae5;border-color:#10b981;" : "background-color:#d1fae5;color:#065f46;border-color:#6ee7b7;",
+                practice: dk ? "background-color:#78350f;color:#fef3c7;border-color:#f59e0b;" : "background-color:#fef3c7;color:#78350f;border-color:#fcd34d;",
+            },
+            practiceBox: dk ? "background-color:rgba(120,53,15,0.55);border-color:rgba(245,158,11,0.45);color:#fef3c7;" : "background-color:#fffbeb;border-color:#fcd34d;color:#78350f;",
+            practiceTitle: dk ? "color:#fcd34d;" : "color:#b45309;",
+            practiceRef: dk ? "color:#f9fafb;" : "color:#111827;",
+            nextBtn: dk ? "background-color:#374151;color:#f3f4f6;border-color:#4b5563;" : "background-color:#e5e7eb;color:#111827;border-color:#d1d5db;",
+            fbBox: dk ? "background-color:rgba(17,24,39,0.9);color:#f3f4f6;border-color:#374151;" : "background-color:rgba(255,255,255,0.95);color:#111827;border-color:#d1d5db;",
+        };
+    };
+
     window.__cleanupSpeechCoachUI = function() {
         const container = document.getElementById("speech-coach-live-container");
         if (container) container.remove();
@@ -117,36 +137,33 @@ if (typeof window !== "undefined" && !window.__speech_coach_initialized) {
         const refText = localStorage.getItem("speech_coach_practice_target") || defaultSents[0];
         const langObj = window.__speech_coach_target_languages.find(l => l.code === targetLang) || { name: targetLang.toUpperCase() };
 
+        const th = _scTheme();
         if (!enabled) {
             container.innerHTML = `
                 <div class="flex items-center gap-2">
                     <button type="button" id="speech-coach-toggle-btn"
-                        class="px-3 py-1.5 text-xs rounded-full bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white transition flex items-center gap-1.5 border border-gray-200 dark:border-gray-700 shadow-sm cursor-pointer">
+                        style="${th.neutralPill}"
+                        class="px-3 py-1.5 text-xs rounded-full transition flex items-center gap-1.5 border shadow-sm cursor-pointer">
                         <span>🎓</span>
-                        <span>Speech Coach: <strong class="text-gray-500">OFF</strong></span>
+                        <span>Speech Coach: <strong style="color:inherit;">OFF</strong></span>
                     </button>
                 </div>
             `;
         } else {
-            const modeColors = {
-                passive: "bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800",
-                interactive: "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800",
-                practice: "bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800",
-            };
-            const currentStyle = modeColors[mode] || modeColors.interactive;
+            const currentInlineStyle = th.modes[mode] || th.modes.interactive;
             const modeNames = { passive: "Passive", interactive: "Interactive", practice: "Practice" };
 
             let practiceHtml = "";
             if (mode === "practice") {
                 practiceHtml = `
-                    <div class="w-full bg-amber-500/10 border border-amber-500/20 rounded-xl p-2.5 text-center mt-1">
-                        <div class="text-[11px] text-amber-600 dark:text-amber-400 font-medium">Target Phrase (${_scEsc(langObj.name)}):</div>
-                        <div class="text-sm font-semibold text-gray-900 dark:text-gray-100 mt-0.5">"${_scEsc(refText)}"</div>
+                    <div style="${th.practiceBox}" class="w-full border rounded-xl p-2.5 text-center mt-1">
+                        <div style="${th.practiceTitle}" class="text-[11px] font-medium">Target Phrase (${_scEsc(langObj.name)}):</div>
+                        <div style="${th.practiceRef}" class="text-sm font-semibold mt-0.5">"${_scEsc(refText)}"</div>
                         <div class="flex items-center justify-center gap-2 mt-2">
-                            <button type="button" id="speech-coach-listen-btn" class="px-2.5 py-1 text-xs rounded-lg bg-amber-500 text-white font-medium hover:bg-amber-600 transition flex items-center gap-1 cursor-pointer">
+                            <button type="button" id="speech-coach-listen-btn" style="background-color:#d97706;color:#ffffff;" class="px-2.5 py-1 text-xs rounded-lg font-medium hover:opacity-90 transition flex items-center gap-1 cursor-pointer">
                                 <span>🔊</span> <span>Listen Example</span>
                             </button>
-                            <button type="button" id="speech-coach-next-btn" class="px-2.5 py-1 text-xs rounded-lg bg-gray-200 dark:bg-gray-800 text-gray-800 dark:text-gray-200 hover:bg-gray-300 transition cursor-pointer">
+                            <button type="button" id="speech-coach-next-btn" style="${th.nextBtn}" class="px-2.5 py-1 text-xs rounded-lg border transition cursor-pointer">
                                 <span>Next Phrase ❯</span>
                             </button>
                         </div>
@@ -159,17 +176,20 @@ if (typeof window !== "undefined" && !window.__speech_coach_initialized) {
                 <div class="flex flex-col items-center gap-1.5 w-full">
                     <div class="flex items-center gap-1.5 flex-wrap justify-center">
                         <button type="button" id="speech-coach-toggle-btn"
-                            class="px-3 py-1.5 text-xs rounded-full ${currentStyle} border font-medium flex items-center gap-1.5 transition shadow-sm cursor-pointer">
+                            style="${currentInlineStyle}"
+                            class="px-3 py-1.5 text-xs rounded-full border font-medium flex items-center gap-1.5 transition shadow-sm cursor-pointer">
                             <span>🎓</span>
                             <span>Coach: <strong>${_scEsc(modeNames[mode] || mode)}</strong></span>
                         </button>
                         <button type="button" id="speech-coach-lang-btn"
-                            class="px-2.5 py-1.5 text-xs rounded-full bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 border border-gray-200 dark:border-gray-700 transition flex items-center gap-1 cursor-pointer">
+                            style="${th.neutralPill}"
+                            class="px-2.5 py-1.5 text-xs rounded-full border transition flex items-center gap-1 cursor-pointer">
                             <span>🌐</span>
                             <span>${_scEsc(langObj.name)}</span>
                         </button>
                         <button type="button" id="speech-coach-mode-btn"
-                            class="px-2.5 py-1.5 text-xs rounded-full bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 border border-gray-200 dark:border-gray-700 transition cursor-pointer">
+                            style="${th.neutralPill}"
+                            class="px-2.5 py-1.5 text-xs rounded-full border transition cursor-pointer">
                             <span>⚙️ Switch Mode</span>
                         </button>
                     </div>
