@@ -437,6 +437,14 @@ class CallProtocol:
                 'type': 'session.update',
                 'session': {'audio': {'input': {'mode': raw_mode}}},
             }
+        if kind == 'bridge.audio_output_mode' and set(event) <= {'type', 'mode'}:
+            raw_mode = str(event.get('mode') or '').strip().lower()
+            if raw_mode not in {'raw_audio', 'tts_pipeline'}:
+                raise ValueError('Invalid audio output mode')
+            return {
+                'type': 'session.update',
+                'session': {'audio': {'output': {'mode': raw_mode}}},
+            }
         if kind == 'bridge.ask_user.submit' and set(event) == {'type', 'call_id', 'status', 'answers'}:
             call_id = event.get('call_id')
             if not isinstance(call_id, str) or call_id not in self.ask_user_calls:
@@ -1741,6 +1749,10 @@ async def realtime_call(ws: WebSocket):
         audio_input_mode = (
             raw_audio_in_mode if raw_audio_in_mode in {'raw_audio', 'transcript_only'} else None
         )
+        raw_audio_out_mode = str(auth.get('audio_output_mode') or ws.headers.get('x-audio-output-mode') or '').strip().lower()
+        audio_output_mode = (
+            raw_audio_out_mode if raw_audio_out_mode in {'raw_audio', 'tts_pipeline'} else None
+        )
 
         protocol = CallProtocol(
             model_info.meta.voice_avatar.gestures if model_info and model_info.meta.voice_avatar else (),
@@ -1832,6 +1844,8 @@ async def realtime_call(ws: WebSocket):
                     headers['X-STT-Model'] = stt_model
                 if audio_input_mode:
                     headers['X-Audio-Input-Mode'] = audio_input_mode
+                if audio_output_mode:
+                    headers['X-Audio-Output-Mode'] = audio_output_mode
                 if selected_chat_model and not agent_model:
                     headers['X-Chat-Model'] = selected_chat_model
                 session = await get_session()
@@ -1911,6 +1925,7 @@ async def realtime_call(ws: WebSocket):
                         'voice': voice,
                         'language': tts_language,
                         'enforce': tts_enforce,
+                        **({'mode': audio_output_mode} if audio_output_mode else {}),
                         **({'preset': tts_preset} if tts_preset else {}),
                         **({'engine': tts_engine} if tts_engine else {}),
                         **({'speed': tts_speed_val} if tts_speed_val is not None else {}),

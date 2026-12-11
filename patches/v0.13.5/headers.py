@@ -242,6 +242,10 @@ async def get_headers_and_cookies(
         headers['X-Voice-Mode'] = 'true'
     if isinstance(metadata, dict) and metadata.get('task'):
         headers['X-OpenWebUI-Task'] = str(metadata['task']).strip()
+    if isinstance(metadata, dict) and metadata.get('audio_input_mode'):
+        headers['X-Audio-Input-Mode'] = str(metadata['audio_input_mode']).strip()
+    if isinstance(metadata, dict) and metadata.get('audio_output_mode'):
+        headers['X-Audio-Output-Mode'] = str(metadata['audio_output_mode']).strip()
 
     return headers, cookies
 

@@ -2438,6 +2438,26 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     extra_params['__features__'] = features
     voice_input_audio = None
     if features:
+        native_audio_out_cfg = features.get('native_audio_out')
+        if native_audio_out_cfg is True or (
+            isinstance(native_audio_out_cfg, dict) and native_audio_out_cfg.get('enabled', True)
+        ):
+            form_data['modalities'] = ['text', 'audio']
+            out_audio_obj = dict(form_data.get('audio')) if isinstance(form_data.get('audio'), dict) else {}
+            if isinstance(native_audio_out_cfg, dict):
+                raw_fmt = str(native_audio_out_cfg.get('format') or out_audio_obj.get('format') or 'wav').strip().lower()
+                if raw_fmt in {'wav', 'mp3', 'opus', 'flac', 'aac', 'pcm', 'pcm16'}:
+                    out_audio_obj['format'] = raw_fmt
+                else:
+                    out_audio_obj['format'] = 'wav'
+                if native_audio_out_cfg.get('voice') and not out_audio_obj.get('voice'):
+                    out_audio_obj['voice'] = str(native_audio_out_cfg['voice']).strip()
+            else:
+                out_audio_obj.setdefault('format', 'wav')
+            out_audio_obj.setdefault('voice', 'alloy')
+            form_data['audio'] = out_audio_obj
+            metadata['audio_output_mode'] = 'raw_audio'
+
         if 'voice' in features and features['voice']:
             voice_input_audio = features.get('voice_input_audio')
             _voice_model_hint = ' '.join(
@@ -3900,6 +3920,15 @@ def update_assistant_message_from_stream(assistant_message, raw) -> bool:
                 else:
                     assistant_message['content'] = '' + content
 
+            if isinstance(delta.get('audio'), dict):
+                prev_aud = assistant_message.get('audio') if isinstance(assistant_message.get('audio'), dict) else {}
+                delta_aud = delta['audio']
+                if delta_aud.get('data') and prev_aud.get('data'):
+                    prev_aud = {**prev_aud, **delta_aud, 'data': f"{prev_aud['data']},{delta_aud['data']}"}
+                    assistant_message['audio'] = prev_aud
+                else:
+                    assistant_message['audio'] = {**prev_aud, **delta_aud}
+
     return done
 
 
@@ -4413,11 +4442,12 @@ async def non_streaming_chat_response_handler(response, ctx):
             content = (choices[0].get('message', {}).get('content') or '') if choices else ''
             # Native tools only run on the streaming path; still finish the turn.
             tool_calls = choices[0].get('message', {}).get('tool_calls') if choices else None
+            msg_audio = choices[0].get('message', {}).get('audio') if choices else None
 
             if (continuing and 'error' not in response_data) or (
-                not continuing and choices and (content or response_output or tool_calls)
+                not continuing and choices and (content or response_output or tool_calls or msg_audio)
             ):
-                if content or response_output or tool_calls or continuing:
+                if content or response_output or tool_calls or msg_audio or continuing:
                     if not continuing:
                         await event_emitter(
                             {
@@ -5616,6 +5646,14 @@ async def streaming_chat_response_handler(response, ctx):
                                         if delta_images
                                         else []
                                     )
+                                    delta_audio = delta.get('audio')
+                                    if isinstance(delta_audio, dict) and delta_audio:
+                                        await event_emitter(
+                                            {
+                                                'type': 'chat:completion',
+                                                'data': {'audio': delta_audio},
+                                            }
+                                        )
                                     if image_urls:
                                         image_file_list = [{'type': 'image', 'url': url} for url in image_urls]
                                         message_files = image_file_list
