@@ -2157,6 +2157,8 @@ class VoiceLLMPrepareForm(BaseModel):
     model: Optional[str] = None
     mode: str = 'standard'
     voice_model_id: Optional[str] = None
+    tts_vram: Optional[bool] = None
+    stt_vram: Optional[bool] = None
 
 
 @router.get('/voice/readiness')
@@ -2190,6 +2192,8 @@ async def prepare_shared_voice_llm_route(
         model=form_data.model if form_data else None,
         mode=form_data.mode if form_data else 'standard',
         voice_model_id=form_data.voice_model_id if form_data else None,
+        tts_vram=form_data.tts_vram if form_data else None,
+        stt_vram=form_data.stt_vram if form_data else None,
         request=request,
         request_id=req_id,
     )

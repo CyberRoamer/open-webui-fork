@@ -13,7 +13,7 @@ DEFAULT_PATH = Path(__file__).resolve().parent.parent / "patches" / "v0.13.5" / 
 
 NATIVE_AUDIO_OUT_HELPER_JS = (
     f"{PATCH_MARKER}(()=>{{if(typeof window===\"undefined\"||window.__owuiNativeAudioOutInit)return;window.__owuiNativeAudioOutInit=!0;"
-    "let _capsFetchP=null,_curChatModels=[],_obs=null;"
+    "let _capsFetchP=null,_curChatModels=[],_obs=null,_syncing=!1;"
     "const _b64ToBytes=b64=>{const s=String(b64||'').trim();if(!s)return new Uint8Array(0);try{const bin=atob(s),u8=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);return u8}catch{return new Uint8Array(0)}};"
     "const _bytesToB64=u8=>{let bin='';for(let i=0;i<u8.length;i+=8192)bin+=String.fromCharCode(...u8.subarray(i,i+8192));return btoa(bin)};"
     "const _isWavHeader=u8=>u8.length>=44&&u8[0]===82&&u8[1]===73&&u8[2]===70&&u8[3]===70&&u8[8]===87&&u8[9]===65&&u8[10]===86&&u8[11]===69;"
@@ -48,28 +48,42 @@ NATIVE_AUDIO_OUT_HELPER_JS = (
     "if(window.__owuiActiveNativeChatAudio){try{window.__owuiActiveNativeChatAudio.pause()}catch{}}"
     "if(typeof Audio==='function'){const el=new Audio(src);window.__owuiActiveNativeChatAudio=el;el.play().catch(()=>{});return !0}return !1}catch{return !1}};"
     "window.__owuiSyncChatNativeAudioOutToggle=modelIds=>{if(Array.isArray(modelIds))_curChatModels=modelIds;"
-    "if(typeof document==='undefined')return;"
+    "if(typeof document==='undefined'||_syncing)return;_syncing=!0;try{"
     "const ids=_curChatModels.filter(Boolean);const supported=ids.length===1&&window.__owuiModelSupportsRawAudioOutput(ids[0]);"
     "const voiceBtn=document.getElementById('voice-input-button')||document.querySelector('[id$=\"-voice-input-button\"]');"
     "const existing=document.querySelector('[data-testid=\"chat-native-audio-out-toggle\"]');"
-    "if(!voiceBtn){if(existing)existing.style.display='none';return}"
+    "if(!voiceBtn){if(existing){if(existing.style.display!=='none')existing.style.display='none';if(existing.getAttribute('aria-hidden')!=='true')existing.setAttribute('aria-hidden','true');if(existing.getAttribute('data-owui-audio-state')!=='no-voice')existing.setAttribute('data-owui-audio-state','no-voice')}return}"
     "let btn=existing;"
     "if(!btn&&voiceBtn.parentElement){btn=document.createElement('button');btn.type='button';btn.setAttribute('data-testid','chat-native-audio-out-toggle');"
     "btn.className='inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium transition cursor-pointer select-none mr-1';"
     "btn.addEventListener('click',()=>{window.__owuiSetChatNativeAudioOutEnabled(!window.__owuiIsChatNativeAudioOutEnabled())});"
-    "voiceBtn.parentElement.insertBefore(btn,voiceBtn)}"
+    "voiceBtn.parentElement.insertBefore(btn,voiceBtn)}else if(btn&&voiceBtn.parentElement&&btn.parentElement!==voiceBtn.parentElement){voiceBtn.parentElement.insertBefore(btn,voiceBtn)}"
     "if(!btn)return;"
-    "if(!supported){btn.style.display='none';btn.setAttribute('aria-hidden','true');return}"
-    "const on=window.__owuiIsChatNativeAudioOutEnabled();"
-    "btn.style.display='inline-flex';btn.removeAttribute('aria-hidden');btn.setAttribute('aria-pressed',on?'true':'false');"
-    "btn.title=on?'Native Audio Output ON (model emits speech directly)':'Native Audio Output OFF (text-only reply)';"
+    "if(!supported){if(btn.style.display!=='none')btn.style.display='none';if(btn.getAttribute('aria-hidden')!=='true')btn.setAttribute('aria-hidden','true');if(btn.getAttribute('data-owui-audio-state')!=='hidden')btn.setAttribute('data-owui-audio-state','hidden');return}"
+    "const on=window.__owuiIsChatNativeAudioOutEnabled(),stateKey=on?'on':'off',txt=on?'Native Audio: ON':'Native Audio: OFF';"
+    "if(btn.getAttribute('data-owui-audio-state')!==stateKey||btn.style.display!=='inline-flex'||btn.textContent!==txt){"
+    "const ap=on?'true':'false',ttl=on?'Native Audio Output ON (model emits speech directly)':'Native Audio Output OFF (text-only reply)';"
+    "if(btn.style.display!=='inline-flex')btn.style.display='inline-flex';"
+    "if(btn.getAttribute('aria-hidden')!==null)btn.removeAttribute('aria-hidden');"
+    "if(btn.getAttribute('aria-pressed')!==ap)btn.setAttribute('aria-pressed',ap);"
+    "if(btn.title!==ttl)btn.title=ttl;"
     "btn.style.borderColor=on?'rgba(16,185,129,0.45)':'rgba(156,163,175,0.4)';"
     "btn.style.background=on?'rgba(16,185,129,0.14)':'transparent';"
     "btn.style.color=on?'rgb(5,150,105)':'inherit';"
-    "btn.textContent=on?'Native Audio: ON':'Native Audio: OFF'};"
+    "if(btn.textContent!==txt)btn.textContent=txt;"
+    "if(btn.getAttribute('data-owui-audio-state')!==stateKey)btn.setAttribute('data-owui-audio-state',stateKey)"
+    "}}finally{if(_obs&&typeof _obs.takeRecords==='function'){try{_obs.takeRecords()}catch{}}_syncing=!1}};"
     "if(typeof window.addEventListener==='function'){window.addEventListener('owui:voice-llm-snap',()=>window.__owuiSyncChatNativeAudioOutToggle?.(_curChatModels))}"
     "if(typeof MutationObserver==='function'&&typeof document!=='undefined'&&document.body){"
-    "_obs=new MutationObserver(()=>{if(_curChatModels.length===1&&window.__owuiModelSupportsRawAudioOutput(_curChatModels[0])){window.__owuiSyncChatNativeAudioOutToggle?.(_curChatModels)}});"
+    "_obs=new MutationObserver(muts=>{if(_syncing)return;"
+    "if(!(_curChatModels.length===1&&window.__owuiModelSupportsRawAudioOutput(_curChatModels[0])))return;"
+    "const vb=document.getElementById('voice-input-button')||document.querySelector('[id$=\"-voice-input-button\"]');"
+    "const ex=document.querySelector('[data-testid=\"chat-native-audio-out-toggle\"]');"
+    "if(!vb){if(ex&&ex.style.display!=='none')window.__owuiSyncChatNativeAudioOutToggle?.(_curChatModels);return}"
+    "const st=window.__owuiIsChatNativeAudioOutEnabled()?'on':'off';"
+    "if(ex&&ex.parentElement===vb.parentElement&&ex.style.display==='inline-flex'&&ex.getAttribute('data-owui-audio-state')===st)return;"
+    "if(Array.isArray(muts)&&muts.length&&ex&&muts.every(m=>m&&(m.target===ex||(typeof ex.contains==='function'&&ex.contains(m.target)))))return;"
+    "window.__owuiSyncChatNativeAudioOutToggle?.(_curChatModels)});"
     "_obs.observe(document.body,{childList:!0,subtree:!0})}"
     "})();"
 )
@@ -130,8 +144,8 @@ def apply_native_audio_out_patch(content: str) -> str:
     content = _replace_once(content, old_zr_play, new_zr_play, "zr play native chat audio before TTS playback")
 
     # 6. Realtime Call Mode native audio output support (visibility, WS auth frame, live bridge toggle)
-    old_rt_vis = 'const hasNativeAudio=Boolean(!isLegacy&&actId&&window.__owuiModelSupportsRawAudio?.(actId,sn));'
-    new_rt_vis = 'const hasNativeAudio=Boolean(!isLegacy&&actId&&(window.__owuiModelSupportsRawAudio?.(actId,sn)||window.__owuiModelSupportsRawAudioOutput?.(actId,sn)));'
+    old_rt_vis = 'const hasNativeAudio=Boolean(!isLegacy&&chkId&&window.__owuiModelSupportsRawAudio?.(chkId,sn));'
+    new_rt_vis = 'const hasNativeAudio=Boolean(!isLegacy&&chkId&&(window.__owuiModelSupportsRawAudio?.(chkId,sn)||window.__owuiModelSupportsRawAudioOutput?.(chkId,sn)));'
     content = _replace_once(content, old_rt_vis, new_rt_vis, "Realtime Call native checkbox visible for raw_audio_output models")
 
     old_rt_toggle = '_rtNativeCb&&S("change",_rtNativeCb,()=>{window.__owuiSetNativeAudioWorkflowEnabled?.(_rtNativeCb.checked);_rtPrevLlmSig="";_rtPrevCfgSig="";const br=C();if(br?.connected){const mid=String(br.activeLlmId||br.selectedLlmId||"").trim();br.setAudioInputMode?.(window.__owuiGetRealtimeAudioInputMode?.(mid)||"transcript_only")}});'

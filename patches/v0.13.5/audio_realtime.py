@@ -762,6 +762,8 @@ async def prepare_shared_voice_llm(
     model: Optional[str] = None,
     mode: str = 'standard',
     voice_model_id: Optional[str] = None,
+    tts_vram: Optional[bool] = None,
+    stt_vram: Optional[bool] = None,
     request: Optional[Any] = None,
     config: Optional[dict] = None,
     request_id: Optional[str] = None,
@@ -786,9 +788,13 @@ async def prepare_shared_voice_llm(
         payload['model'] = str(model).strip()
     if voice_model_id and str(voice_model_id).strip():
         payload['voice_model_id'] = str(voice_model_id).strip()
+    if tts_vram is not None:
+        payload['tts_vram'] = bool(tts_vram)
+    if stt_vram is not None:
+        payload['stt_vram'] = bool(stt_vram)
     session = await get_session()
     try:
-        async with asyncio.timeout(20):
+        async with asyncio.timeout(240):
             async with session.post(
                 f"{base_url}/audio/voice/prepare",
                 headers=headers,
@@ -819,6 +825,8 @@ async def ensure_shared_voice_llm_ready(
     model: Optional[str] = None,
     mode: str = 'realtime',
     voice_model_id: Optional[str] = None,
+    tts_vram: Optional[bool] = None,
+    stt_vram: Optional[bool] = None,
     config: Optional[dict] = None,
     request_id: Optional[str] = None,
     on_state=None,
@@ -840,7 +848,10 @@ async def ensure_shared_voice_llm_ready(
     )
     if st.get('_legacy_gateway'):
         return st
-    if st.get('ready') is True:
+    needs_realtime_vram_prepare = (mode or '').strip().lower() == 'realtime' and (
+        tts_vram is not None or stt_vram is not None
+    )
+    if st.get('ready') is True and not needs_realtime_vram_prepare:
         await _emit('model_ready', st, (st.get('progress') or {}).get('message'))
         return st
 
@@ -862,6 +873,8 @@ async def ensure_shared_voice_llm_ready(
         model=st['selected_model'],
         mode=mode,
         voice_model_id=voice_model_id,
+        tts_vram=tts_vram,
+        stt_vram=stt_vram,
         config=config,
         request_id=request_id,
     )
@@ -1410,6 +1423,8 @@ async def ensure_realtime_model_ready(
     timeout_s: Optional[float] = None,
     poll_interval_s: Optional[float] = None,
     chat_model: Optional[str] = None,
+    tts_vram: Optional[bool] = None,
+    stt_vram: Optional[bool] = None,
 ) -> dict:
     """Resolve, load if necessary, and wait for confirmed Gateway runtime readiness."""
 
@@ -1494,6 +1509,8 @@ async def ensure_realtime_model_ready(
             model=chat_model,
             mode='realtime',
             voice_model_id=status_info.get('voice_model_id'),
+            tts_vram=tts_vram,
+            stt_vram=stt_vram,
             config=config,
             request_id=request_id,
             on_state=on_state,
@@ -1753,6 +1770,19 @@ async def realtime_call(ws: WebSocket):
         audio_output_mode = (
             raw_audio_out_mode if raw_audio_out_mode in {'raw_audio', 'tts_pipeline'} else None
         )
+        def _opt_bool(v: Any) -> Optional[bool]:
+            if v is None:
+                return None
+            if isinstance(v, bool):
+                return v
+            s = str(v).strip().lower()
+            if s in {'1', 'true', 'yes', 'on'}:
+                return True
+            if s in {'0', 'false', 'no', 'off'}:
+                return False
+            return None
+        tts_vram_pref = _opt_bool(auth['tts_vram'] if 'tts_vram' in auth else ws.headers.get('x-tts-vram'))
+        stt_vram_pref = _opt_bool(auth['stt_vram'] if 'stt_vram' in auth else ws.headers.get('x-stt-vram'))
 
         protocol = CallProtocol(
             model_info.meta.voice_avatar.gestures if model_info and model_info.meta.voice_avatar else (),
@@ -1801,6 +1831,8 @@ async def realtime_call(ws: WebSocket):
             request_id=req_id,
             on_state=_emit_lifecycle,
             chat_model=selected_chat_model if not agent_model else None,
+            tts_vram=tts_vram_pref,
+            stt_vram=stt_vram_pref,
         )
         voice_model = prepared_model.get('voice_model_id') or requested_selector
         if tts_voice_override:
@@ -1823,7 +1855,7 @@ async def realtime_call(ws: WebSocket):
             }
         )
 
-        async with asyncio.timeout(30):
+        async with asyncio.timeout(60):
             async with asyncio.timeout(15):
                 is_gateway = prepared_model.get('source') != 'direct_provider'
                 ws_url, headers = await _get_realtime_connection(
@@ -1846,6 +1878,10 @@ async def realtime_call(ws: WebSocket):
                     headers['X-Audio-Input-Mode'] = audio_input_mode
                 if audio_output_mode:
                     headers['X-Audio-Output-Mode'] = audio_output_mode
+                if tts_vram_pref is not None:
+                    headers['X-TTS-VRAM'] = 'true' if tts_vram_pref else 'false'
+                if stt_vram_pref is not None:
+                    headers['X-STT-VRAM'] = 'true' if stt_vram_pref else 'false'
                 if selected_chat_model and not agent_model:
                     headers['X-Chat-Model'] = selected_chat_model
                 session = await get_session()
@@ -1918,6 +1954,7 @@ async def realtime_call(ws: WebSocket):
                             'create_response': False,
                         },
                         **({'mode': audio_input_mode} if audio_input_mode else {}),
+                        **({'stt_vram': stt_vram_pref} if stt_vram_pref is not None else {}),
                         **(config.get('audio.realtime.input_params') or {}),
                     },
                     'output': {
@@ -1926,6 +1963,7 @@ async def realtime_call(ws: WebSocket):
                         'language': tts_language,
                         'enforce': tts_enforce,
                         **({'mode': audio_output_mode} if audio_output_mode else {}),
+                        **({'tts_vram': tts_vram_pref} if tts_vram_pref is not None else {}),
                         **({'preset': tts_preset} if tts_preset else {}),
                         **({'engine': tts_engine} if tts_engine else {}),
                         **({'speed': tts_speed_val} if tts_speed_val is not None else {}),

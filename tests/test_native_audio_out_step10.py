@@ -127,6 +127,195 @@ assert.strictEqual(window.__owuiGetRealtimeAudioOutputMode("minicpm-o-4.5"), "tt
         res = subprocess.run([node_bin, "-e", test_js], capture_output=True, text=True, check=False)
         self.assertEqual(res.returncode, 0, f"Node test failed:\n{res.stderr}\n{res.stdout}")
 
+    def test_node_mutation_observer_no_infinite_loop_and_guarded_dom_writes(self):
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node binary unavailable")
+
+        spec = importlib.util.spec_from_file_location(
+            "step10_patcher",
+            SCRIPTS_DIR / "build_openwebui_v0135_native_audio_out_patch.py",
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        helper_js = mod.NATIVE_AUDIO_OUT_HELPER_JS
+        test_js = f"""
+const assert = require("assert");
+const listeners = {{}};
+const store = {{}};
+const btns = new Map();
+const writes = {{ textContent: 0, insertBefore: 0, setAttribute: 0, removeAttribute: 0, styleDisplay: 0, observerInvocations: 0 }};
+
+let pendingMutRecords = [];
+let scheduledMicrotask = false;
+const activeObservers = [];
+
+function queueMutation(record) {{
+  for (const obs of activeObservers) {{
+    if (!obs._target) continue;
+    obs._queue.push(record);
+  }}
+  pendingMutRecords.push(record);
+  if (!scheduledMicrotask) {{
+    scheduledMicrotask = true;
+    queueMicrotask(() => {{
+      scheduledMicrotask = false;
+      for (const obs of activeObservers) {{
+        if (obs._queue.length === 0) continue;
+        const recs = obs._queue.splice(0, obs._queue.length);
+        writes.observerInvocations++;
+        assert.ok(writes.observerInvocations < 50, "Runaway MutationObserver loop detected");
+        obs._cb(recs, obs);
+      }}
+    }});
+  }}
+}}
+
+global.MutationObserver = class MockMutationObserver {{
+  constructor(cb) {{ this._cb = cb; this._queue = []; this._target = null; activeObservers.push(this); }}
+  observe(target, _opts) {{ this._target = target; }}
+  takeRecords() {{ return this._queue.splice(0, this._queue.length); }}
+  disconnect() {{ this._target = null; this._queue = []; }}
+}};
+
+function makeEl(tag) {{
+  const attrs = {{}};
+  let _text = "";
+  let _display = "";
+  const style = {{
+    get display() {{ return _display; }},
+    set display(v) {{ writes.styleDisplay++; _display = v; }},
+  }};
+  const el = {{
+    tagName: tag.toUpperCase(),
+    style,
+    attrs,
+    children: [],
+    parentElement: null,
+    title: "",
+    get textContent() {{ return _text; }},
+    set textContent(v) {{
+      writes.textContent++;
+      _text = String(v);
+      // Real browsers replace the Text child node on every textContent assignment, queueing a childList mutation.
+      if (el.parentElement || el === body) queueMutation({{ type: "childList", target: el }});
+    }},
+    contains(other) {{ return other === el || el.children.includes(other); }},
+    setAttribute(k, v) {{ writes.setAttribute++; attrs[k] = String(v); }},
+    getAttribute(k) {{ return k in attrs ? attrs[k] : null; }},
+    removeAttribute(k) {{ writes.removeAttribute++; delete attrs[k]; }},
+    addEventListener(ev, fn) {{ this._click = fn; }},
+    insertBefore(node, _ref) {{
+      writes.insertBefore++;
+      node.parentElement = el;
+      el.children.unshift(node);
+      if (node.attrs["data-testid"]) btns.set(node.attrs["data-testid"], node);
+      queueMutation({{ type: "childList", target: el }});
+    }},
+  }};
+  return el;
+}}
+
+const body = makeEl("body");
+const toolbar = makeEl("div");
+toolbar.parentElement = body;
+body.children.push(toolbar);
+const voiceInputBtn = makeEl("button");
+voiceInputBtn.parentElement = toolbar;
+toolbar.children.push(voiceInputBtn);
+
+global.localStorage = {{
+  getItem: k => (k in store ? store[k] : null),
+  setItem: (k, v) => {{ store[k] = String(v); }},
+}};
+global.document = {{
+  body,
+  createElement: tag => makeEl(tag),
+  getElementById: id => (id === "voice-input-button" ? voiceInputBtn : null),
+  querySelector: sel => (sel === '[data-testid="chat-native-audio-out-toggle"]' ? (btns.get("chat-native-audio-out-toggle") || null) : null),
+}};
+global.window = {{
+  addEventListener: (ev, fn) => {{ listeners[ev] = fn; }},
+  __owuiVoiceLlmSnap: {{
+    eligible_models: [
+      {{ id: "minicpm-o-4.5-q4_k_m", name: "MiniCPM-o 4.5", raw_audio_input: true, raw_audio_output: true }},
+      {{ id: "qwen4-35b", name: "Qwen4 35B", raw_audio_input: false, raw_audio_output: false }},
+    ],
+  }},
+}};
+
+{helper_js}
+
+(async () => {{
+  const flush = () => new Promise(r => setTimeout(r, 15));
+  const resetCounters = () => {{
+    writes.textContent = 0;
+    writes.insertBefore = 0;
+    writes.setAttribute = 0;
+    writes.removeAttribute = 0;
+    writes.styleDisplay = 0;
+    writes.observerInvocations = 0;
+  }};
+
+  // 1. Activate raw_audio_output model while #voice-input-button is mounted -> settles without looping
+  window.__owuiSyncChatNativeAudioOutToggle(["minicpm-o-4.5-q4_k_m"]);
+  await flush();
+  const btn = btns.get("chat-native-audio-out-toggle");
+  assert.ok(btn, "Toggle button should exist");
+  assert.strictEqual(btn.textContent, "Native Audio: ON");
+  assert.strictEqual(btn.style.display, "inline-flex");
+  assert.ok(writes.observerInvocations <= 1, "Initial sync must not trigger runaway observer loop");
+
+  // 2. Unrelated DOM churn (e.g. CallOverlay / streaming chat) must perform zero DOM writes and never loop
+  resetCounters();
+  for (let i = 0; i < 10; i++) {{
+    queueMutation({{ type: "childList", target: body }});
+    await new Promise(r => queueMicrotask(r));
+  }}
+  await flush();
+  assert.strictEqual(writes.textContent, 0);
+  assert.strictEqual(writes.insertBefore, 0);
+  assert.strictEqual(writes.setAttribute, 0);
+  assert.strictEqual(writes.styleDisplay, 0);
+
+  // 3. Repeated idempotent sync calls perform zero redundant DOM writes
+  resetCounters();
+  for (let i = 0; i < 5; i++) {{
+    window.__owuiSyncChatNativeAudioOutToggle(["minicpm-o-4.5-q4_k_m"]);
+  }}
+  await flush();
+  assert.strictEqual(writes.textContent, 0);
+  assert.strictEqual(writes.insertBefore, 0);
+  assert.strictEqual(writes.setAttribute, 0);
+  assert.strictEqual(writes.styleDisplay, 0);
+
+  // 4. Composer rebuild (toggle removed while #voice-input-button remains) re-attaches once cleanly
+  btns.delete("chat-native-audio-out-toggle");
+  resetCounters();
+  queueMutation({{ type: "childList", target: toolbar }});
+  await flush();
+  const rebuilt = btns.get("chat-native-audio-out-toggle");
+  assert.ok(rebuilt && rebuilt !== btn, "Observer should re-mount missing toggle after composer rebuild");
+  assert.strictEqual(writes.insertBefore, 1);
+  assert.strictEqual(writes.textContent, 1);
+
+  // 5. Switch to non-audio model hides cleanly and stays quiet on repeated syncs
+  resetCounters();
+  window.__owuiSyncChatNativeAudioOutToggle(["qwen4-35b"]);
+  assert.strictEqual(rebuilt.style.display, "none");
+  assert.strictEqual(rebuilt.getAttribute("aria-hidden"), "true");
+  resetCounters();
+  window.__owuiSyncChatNativeAudioOutToggle(["qwen4-35b"]);
+  await flush();
+  assert.strictEqual(writes.textContent, 0);
+  assert.strictEqual(writes.setAttribute, 0);
+  assert.strictEqual(writes.styleDisplay, 0);
+}})().catch(err => {{ console.error(err); process.exit(1); }});
+"""
+        res = subprocess.run([node_bin, "-e", test_js], capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, f"Node observer regression test failed:\n{res.stderr}\n{res.stdout}")
+
     def test_headers_and_middleware_markers_present_and_compilable(self):
         headers_src = (PATCHES_V0135 / "headers.py").read_text(encoding="utf-8")
         mw_src = (PATCHES_V0135 / "middleware.py").read_text(encoding="utf-8")
