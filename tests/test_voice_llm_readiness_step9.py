@@ -209,7 +209,8 @@ globalThis.fetch = async (url, opts) => {{
 {s9.VOICE_LLM_HELPER_JS}
 const sel = makeNode("select");
 const toggleBtn = makeNode("button");
-const nativeWrap = makeNode("label"), nativeCb = makeNode("input");
+const nativeInWrap = makeNode("label"), nativeInCb = makeNode("input");
+const nativeOutWrap = makeNode("label"), nativeOutCb = makeNode("input");
 const ttsVramWrap = makeNode("label"), ttsVramCb = makeNode("input");
 const sttVramWrap = makeNode("label"), sttVramCb = makeNode("input");
 const sttPill = makeNode("div"), ttsPill = makeNode("div");
@@ -217,18 +218,23 @@ const sttSel = makeNode("select"), sttModel = makeNode("select"), sttCb = makeNo
 const ttsSel = makeNode("select"), ttsCb = makeNode("input"), ttsCbW = makeNode("label"), syncBtn = makeNode("button");
 const lockEls = {{ sttPill, ttsPill, sttSel, sttModel, sttCb, sttCbW, sttLv: true, ttsSel, ttsCb, ttsCbW, ttsTl: true, syncBtn }};
 
-// Native Audio supports raw_audio check & default checked VRAM flags
+// Native Audio In/Out checks respect raw_audio_input & raw_audio_output separately & default checked VRAM flags
 const snAudio = {{
   ready: false, status: "load_required", active_model: null,
   eligible_models: [
-    {{ id: "text-only", display_name: "Text", raw_audio_input: false }},
-    {{ id: "omni-audio", display_name: "Omni", raw_audio_input: true }}
+    {{ id: "text-only", display_name: "Text", raw_audio_input: false, raw_audio_output: false }},
+    {{ id: "gemma-e4b", display_name: "Gemma E4B", raw_audio_input: true, raw_audio_output: false }},
+    {{ id: "omni-audio", display_name: "Omni", raw_audio_input: true, raw_audio_output: true }}
   ]
 }};
 assert.equal(window.__owuiGetVoiceTtsVramEnabled(), true);
 assert.equal(window.__owuiGetVoiceSttVramEnabled(), true);
-window.__owuiSyncVoiceLlmControls({{ selEl: sel, toggleBtn, nativeWrap, nativeCb, ttsVramWrap, ttsVramCb, sttVramWrap, sttVramCb }}, snAudio, {{ selectedModel: "omni-audio", activeModel: "", listening: false, mode: "realtime" }});
-assert.equal(nativeWrap.style.display, "inline-flex");
+window.__owuiSyncVoiceLlmControls({{ selEl: sel, toggleBtn, nativeInWrap, nativeInCb, nativeOutWrap, nativeOutCb, ttsVramWrap, ttsVramCb, sttVramWrap, sttVramCb }}, snAudio, {{ selectedModel: "omni-audio", activeModel: "", listening: false, mode: "realtime" }});
+assert.equal(nativeInWrap.style.display, "inline-flex");
+assert.equal(nativeOutWrap.style.display, "inline-flex");
+window.__owuiSyncVoiceLlmControls({{ selEl: sel, toggleBtn, nativeInWrap, nativeInCb, nativeOutWrap, nativeOutCb, ttsVramWrap, ttsVramCb, sttVramWrap, sttVramCb }}, snAudio, {{ selectedModel: "gemma-e4b", activeModel: "", listening: false, mode: "realtime" }});
+assert.equal(nativeInWrap.style.display, "inline-flex");
+assert.equal(nativeOutWrap.style.display, "none");
 assert.equal(ttsVramWrap.style.display, "inline-flex");
 assert.equal(ttsVramCb.checked, true);
 assert.equal(sttVramWrap.style.display, "inline-flex");
@@ -237,7 +243,7 @@ assert.equal(toggleBtn.textContent, "Start");
 assert.equal(toggleBtn.disabled, false);
 
 const s1 = await window.__owuiCheckVoiceLlm("", "standard");
-window.__owuiSyncVoiceLlmControls({{ selEl: sel, toggleBtn, nativeWrap, nativeCb, ttsVramWrap, ttsVramCb, sttVramWrap, sttVramCb }}, s1, {{ selectedModel: "model-a", activeModel: "model-a", listening: false, mode: "standard" }});
+window.__owuiSyncVoiceLlmControls({{ selEl: sel, toggleBtn, nativeInWrap, nativeInCb, nativeOutWrap, nativeOutCb, ttsVramWrap, ttsVramCb, sttVramWrap, sttVramCb }}, s1, {{ selectedModel: "model-a", activeModel: "model-a", listening: false, mode: "standard" }});
 assert.equal(sel.value, "model-a");
 assert.equal(sel.disabled, false);
 assert.equal(ttsVramWrap.style.display, "none");
@@ -245,7 +251,7 @@ assert.equal(toggleBtn.textContent, "Start");
 assert.equal(toggleBtn.disabled, false);
 
 // Selecting another model enables Start without triggering prepare eagerly
-window.__owuiSyncVoiceLlmControls({{ selEl: sel, toggleBtn, nativeWrap, nativeCb }}, s1, {{ selectedModel: "model-b", activeModel: "model-a", listening: false, mode: "standard" }});
+window.__owuiSyncVoiceLlmControls({{ selEl: sel, toggleBtn, nativeInWrap, nativeInCb, nativeOutWrap, nativeOutCb }}, s1, {{ selectedModel: "model-b", activeModel: "model-a", listening: false, mode: "standard" }});
 assert.equal(sel.value, "model-b");
 assert.equal(toggleBtn.textContent, "Start");
 assert.equal(toggleBtn.disabled, false);
@@ -972,10 +978,11 @@ console.log("COACH_LANG_NODE_OK");
         self.assertIn("direct microphone audio", src)
         b1_src = (PATCHES_V0135 / "B1EqPYAs.js").read_text(encoding="utf-8")
         self.assertIn("owui:voice-transcript-update", b1_src)
-        self.assertIn("_useNativeAudio=Boolean(window.__owuiModelSupportsRawAudio?.(_actLlm)&&window.__owuiIsNativeAudioWorkflowEnabled?.())", b1_src)
+        self.assertIn("_useNativeAudio=Boolean(window.__owuiModelSupportsRawAudio?.(_actLlm)&&window.__owuiIsNativeAudioInEnabled?.())", b1_src)
         self.assertIn("if(!_auCur()&&!_auBlk()&&!_needsCoachWait&&_useNativeAudio)", b1_src)
         self.assertIn('data-testid="call-lock-controls"', b1_src)
-        self.assertIn('data-testid="call-native-audio"', b1_src)
+        self.assertIn('data-testid="call-native-audio-in"', b1_src)
+        self.assertIn('data-testid="call-native-audio-out"', b1_src)
         self.assertIn("if(_wasRec){r(z,!1);Ie=!0;r(D,!0);te&&te.state===\"recording\"&&te.stop()}", b1_src)
         self.assertIn('this.muted&&(this.send({type:this.connected?"input_audio_buffer.commit":"input_audio_buffer.clear"}),this.flush())', b1_src)
         self.assertNotIn('!e(fe)&&e(gt)&&(r(gt,!1),e(D)&&r(D,!1))', b1_src)
@@ -1151,7 +1158,7 @@ globalThis.localStorage = {{
 }};
 const makeVisEl = () => ({{ disabled: false, checked: false, querySelectorAll() {{ return []; }}, classList: {{ s: new Set(["hidden"]), toggle(c, v) {{ v ? this.s.add(c) : this.s.delete(c); }} }}, style: {{ display: "none" }} }});
 const coachWrap = makeVisEl(), sttPill = makeVisEl(), ttsPill = makeVisEl(), syncBtn = makeVisEl(), lockWrap = makeVisEl();
-const lockCb = makeVisEl(), nativeWrap = makeVisEl(), nativeCb = makeVisEl(), selWrap = makeVisEl(), toggleBtn = makeVisEl();
+const lockCb = makeVisEl(), nativeInWrap = makeVisEl(), nativeInCb = makeVisEl(), nativeOutWrap = makeVisEl(), nativeOutCb = makeVisEl(), selWrap = makeVisEl(), toggleBtn = makeVisEl();
 const ttsVramWrap = makeVisEl(), ttsVramCb = makeVisEl(), sttVramWrap = makeVisEl(), sttVramCb = makeVisEl();
 const selEl = {{ tag: "select", value: "", disabled: false, options: [], children: [], classList: {{ toggle() {{}} }}, style: {{}}, appendChild(c){{this.children.push(c)}}, replaceChildren(){{this.children=[]}} }};
 const rtSel = {{ disabled: false }};
@@ -1161,8 +1168,10 @@ globalThis.document = {{
 }};
 {s9.VOICE_LLM_HELPER_JS}
 
-// Defaults: Lock is enabled (true), Native Audio workflow is enabled (true), TTS/STT VRAM default true
+// Defaults: Lock is enabled (true), Native Audio In & Out are enabled (true) independently, TTS/STT VRAM default true
 assert.equal(window.__owuiGetVoiceControlsLockEnabled(), true);
+assert.equal(window.__owuiIsNativeAudioInEnabled(), true);
+assert.equal(window.__owuiIsNativeAudioOutEnabled(), true);
 assert.equal(window.__owuiIsNativeAudioWorkflowEnabled(), true);
 assert.equal(window.__owuiGetVoiceTtsVramEnabled(), true);
 assert.equal(window.__owuiGetVoiceSttVramEnabled(), true);
@@ -1172,47 +1181,70 @@ assert.equal(window.__owuiShouldLockVoiceControls(true), true);
 const snap = {{
   ready: true, status: "ready", active_model: "qwen3-omni", selected_model: "qwen3-omni",
   eligible_models: [
-    {{ id: "qwen3-omni", display_name: "Qwen3 Omni", raw_audio_input: true }},
-    {{ id: "glm-4.7-flash", display_name: "GLM 4.7", raw_audio_input: false }},
+    {{ id: "qwen3-omni", display_name: "Qwen3 Omni", raw_audio_input: true, raw_audio_output: true }},
+    {{ id: "gemma-e4b", display_name: "Gemma E4B", raw_audio_input: true, raw_audio_output: false }},
+    {{ id: "glm-4.7-flash", display_name: "GLM 4.7", raw_audio_input: false, raw_audio_output: false }},
   ]
 }};
 window.__owuiVoiceLlmSnap = snap;
 
-// When selected model has raw_audio_input=true (even BEFORE loading), nativeWrap becomes visible & checked by default
+// When selected model has raw_audio_input=true & raw_audio_output=true (even BEFORE loading), both wraps become visible & checked by default
 window.__owuiSyncVoiceLlmControls(
-  {{ selWrap, selEl, toggleBtn, lockWrap, lockCb, nativeWrap, nativeCb, ttsVramWrap, ttsVramCb, sttVramWrap, sttVramCb }},
+  {{ selWrap, selEl, toggleBtn, lockWrap, lockCb, nativeInWrap, nativeInCb, nativeOutWrap, nativeOutCb, ttsVramWrap, ttsVramCb, sttVramWrap, sttVramCb }},
   {{ ...snap, ready: false, active_model: "glm-4.7-flash" }},
   {{ selectedModel: "qwen3-omni", activeModel: "glm-4.7-flash", listening: false, mode: "realtime" }}
 );
-assert.equal(nativeWrap.style.display, "inline-flex");
+assert.equal(nativeInWrap.style.display, "inline-flex");
+assert.equal(nativeInCb.checked, true);
+assert.equal(nativeOutWrap.style.display, "inline-flex");
+assert.equal(nativeOutCb.checked, true);
 assert.equal(ttsVramWrap.style.display, "inline-flex");
 assert.equal(ttsVramCb.checked, true);
 assert.equal(sttVramWrap.style.display, "inline-flex");
 assert.equal(sttVramCb.checked, true);
 
-// When active model has raw_audio_input=true, nativeWrap becomes visible & checked by default
+// When selected model has raw_audio_input=true & raw_audio_output=false (e.g. Gemma E4B), only Native Audio In shows
 window.__owuiSyncVoiceLlmControls(
-  {{ selWrap, selEl, toggleBtn, lockWrap, lockCb, nativeWrap, nativeCb, ttsVramWrap, ttsVramCb, sttVramWrap, sttVramCb }},
+  {{ selWrap, selEl, toggleBtn, lockWrap, lockCb, nativeInWrap, nativeInCb, nativeOutWrap, nativeOutCb, ttsVramWrap, ttsVramCb, sttVramWrap, sttVramCb }},
+  {{ ...snap, ready: false, active_model: "glm-4.7-flash" }},
+  {{ selectedModel: "gemma-e4b", activeModel: "glm-4.7-flash", listening: false, mode: "realtime" }}
+);
+assert.equal(nativeInWrap.style.display, "inline-flex");
+assert.equal(nativeOutWrap.style.display, "none");
+
+// When active model has raw_audio_input=true, nativeInWrap/nativeOutWrap become visible & checked by default
+window.__owuiSyncVoiceLlmControls(
+  {{ selWrap, selEl, toggleBtn, lockWrap, lockCb, nativeInWrap, nativeInCb, nativeOutWrap, nativeOutCb, ttsVramWrap, ttsVramCb, sttVramWrap, sttVramCb }},
   snap,
   {{ selectedModel: "qwen3-omni", activeModel: "qwen3-omni", listening: true, mode: "realtime" }}
 );
-assert.equal(nativeWrap.style.display, "inline-flex");
-assert.equal(nativeCb.checked, true);
+assert.equal(nativeInWrap.style.display, "inline-flex");
+assert.equal(nativeInCb.checked, true);
+assert.equal(nativeOutWrap.style.display, "inline-flex");
+assert.equal(nativeOutCb.checked, true);
 assert.equal(lockCb.checked, true);
 assert.equal(window.__owuiGetRealtimeAudioInputMode("qwen3-omni"), "raw_audio");
 
-// Switching native workflow off selects transcript_only (stt->model->tts)
-window.__owuiSetNativeAudioWorkflowEnabled(false);
-assert.equal(window.__owuiIsNativeAudioWorkflowEnabled(), false);
+// Switching Native Audio In off selects transcript_only without affecting Native Audio Out
+window.__owuiSetNativeAudioInEnabled(false);
+assert.equal(window.__owuiIsNativeAudioInEnabled(), false);
+assert.equal(window.__owuiIsNativeAudioOutEnabled(), true);
 assert.equal(window.__owuiGetRealtimeAudioInputMode("qwen3-omni"), "transcript_only");
 
-// Switching selected model to non-native audio hides nativeWrap immediately
+// Switching Native Audio Out off does not affect Native Audio In
+window.__owuiSetNativeAudioInEnabled(true);
+window.__owuiSetNativeAudioOutEnabled(false);
+assert.equal(window.__owuiIsNativeAudioInEnabled(), true);
+assert.equal(window.__owuiIsNativeAudioOutEnabled(), false);
+
+// Switching selected model to non-native audio hides both wraps immediately
 window.__owuiSyncVoiceLlmControls(
-  {{ selWrap, selEl, toggleBtn, lockWrap, lockCb, nativeWrap, nativeCb }},
+  {{ selWrap, selEl, toggleBtn, lockWrap, lockCb, nativeInWrap, nativeInCb, nativeOutWrap, nativeOutCb }},
   {{ ...snap, active_model: "glm-4.7-flash" }},
   {{ selectedModel: "glm-4.7-flash", activeModel: "glm-4.7-flash", listening: false, mode: "standard" }}
 );
-assert.equal(nativeWrap.style.display, "none");
+assert.equal(nativeInWrap.style.display, "none");
+assert.equal(nativeOutWrap.style.display, "none");
 
 // Feature visibility shows lockWrap when STT/TTS/Coach exists and hides if none supported
 window.__owuiSyncVoiceFeatureDom({{ sttPill, ttsPill, syncBtn, lockWrap }}, {{ features: {{ stt_selection: true, tts_selection: false, speech_coach: false }} }}, false);
@@ -1223,11 +1255,12 @@ assert.equal(lockWrap.style.display, "none");
 // Unlocking Lock mid-conversation keeps Lock checkbox & rtSel behavior decoupled cleanly
 window.__owuiSetVoiceControlsLockEnabled(false);
 assert.equal(window.__owuiShouldLockVoiceControls(true), false);
-window.__owuiApplyVoiceLockDom(false, {{ sttSel: selEl, rtSel, rtLive: true, lockCb, nativeCb }});
+window.__owuiApplyVoiceLockDom(false, {{ sttSel: selEl, rtSel, rtLive: true, lockCb, nativeInCb, nativeOutCb }});
 assert.equal(selEl.disabled, false);
 assert.equal(rtSel.disabled, true);
 assert.equal(lockCb.disabled, false);
-assert.equal(nativeCb.disabled, false);
+assert.equal(nativeInCb.disabled, false);
+assert.equal(nativeOutCb.disabled, false);
 console.log("LOCK_NATIVE_WORKFLOW_OK");
 """
         proc = subprocess.run([node_bin, "--input-type=module", "-e", script], capture_output=True, text=True)

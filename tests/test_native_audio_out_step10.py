@@ -117,11 +117,13 @@ assert.strictEqual(rawWav.subarray(0, 4).toString("ascii"), "RIFF");
 assert.strictEqual(rawWav.readUInt32LE(40), 8);
 assert.deepStrictEqual(rawWav.subarray(44), Buffer.concat([pcm1, pcm2]));
 
-// Realtime audio output mode selector respects raw_audio_output + Native Audio workflow toggle
-window.__owuiIsNativeAudioWorkflowEnabled = () => true;
+// Realtime audio output mode selector respects raw_audio_output + Native Audio Out toggle independently
+window.__owuiIsNativeAudioOutEnabled = () => true;
+window.__owuiIsNativeAudioInEnabled = () => false;
 assert.strictEqual(window.__owuiGetRealtimeAudioOutputMode("minicpm-o-4.5"), "raw_audio");
 assert.strictEqual(window.__owuiGetRealtimeAudioOutputMode("qwen4-35b"), "tts_pipeline");
-window.__owuiIsNativeAudioWorkflowEnabled = () => false;
+window.__owuiIsNativeAudioOutEnabled = () => false;
+window.__owuiIsNativeAudioInEnabled = () => true;
 assert.strictEqual(window.__owuiGetRealtimeAudioOutputMode("minicpm-o-4.5"), "tts_pipeline");
 """
         res = subprocess.run([node_bin, "-e", test_js], capture_output=True, text=True, check=False)

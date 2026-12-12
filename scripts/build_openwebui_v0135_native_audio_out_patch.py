@@ -21,7 +21,7 @@ NATIVE_AUDIO_OUT_HELPER_JS = (
     "const ls=Array.isArray(sn?.eligible_models)?sn.eligible_models:(Array.isArray(window.__owuiVoiceLlmSnap?.eligible_models)?window.__owuiVoiceLlmSnap.eligible_models:[]);"
     "const hit=ls.find(x=>String(x?.id||'').trim().toLowerCase()===m||String(x?.name||'').trim().toLowerCase()===m);"
     "return Boolean(hit?.raw_audio_output)};"
-    "window.__owuiGetRealtimeAudioOutputMode=(modelId,sn)=>(modelId&&window.__owuiModelSupportsRawAudioOutput?.(modelId,sn)&&window.__owuiIsNativeAudioWorkflowEnabled?.())?'raw_audio':'tts_pipeline';"
+    "window.__owuiGetRealtimeAudioOutputMode=(modelId,sn)=>(modelId&&window.__owuiModelSupportsRawAudioOutput?.(modelId,sn)&&window.__owuiIsNativeAudioOutEnabled?.())?'raw_audio':'tts_pipeline';"
     "window.__owuiIsChatNativeAudioOutEnabled=()=>{try{return typeof localStorage>'u'||localStorage.getItem('owui_chat_native_audio_out')!=='false'}catch{return !0}};"
     "window.__owuiSetChatNativeAudioOutEnabled=val=>{try{typeof localStorage<'u'&&localStorage.setItem('owui_chat_native_audio_out',val?'true':'false')}catch{};window.__owuiSyncChatNativeAudioOutToggle?.(_curChatModels);return window.__owuiIsChatNativeAudioOutEnabled()};"
     "window.__owuiConsumeChatAudioOutConfig=modelIds=>{const ids=Array.isArray(modelIds)?modelIds.filter(Boolean):[];if(ids.length!==1)return null;if(!window.__owuiModelSupportsRawAudioOutput(ids[0]))return null;if(!window.__owuiIsChatNativeAudioOutEnabled())return null;return{enabled:!0,format:'wav'}};"
@@ -143,15 +143,7 @@ def apply_native_audio_out_patch(content: str) -> str:
     new_zr_play = '(H.audio&&!L()&&!e(_t)?.connected?(await $a(),window.__owuiPlayNativeChatAudio?.(H)):(c().responseAutoPlayback&&!L()&&!e(_t)?.connected&&(await $a(),document.getElementById(`speak-button-${H.id}`)?.click()))),'
     content = _replace_once(content, old_zr_play, new_zr_play, "zr play native chat audio before TTS playback")
 
-    # 6. Realtime Call Mode native audio output support (visibility, WS auth frame, live bridge toggle)
-    old_rt_vis = 'const hasNativeAudio=Boolean(!isLegacy&&chkId&&window.__owuiModelSupportsRawAudio?.(chkId,sn));'
-    new_rt_vis = 'const hasNativeAudio=Boolean(!isLegacy&&chkId&&(window.__owuiModelSupportsRawAudio?.(chkId,sn)||window.__owuiModelSupportsRawAudioOutput?.(chkId,sn)));'
-    content = _replace_once(content, old_rt_vis, new_rt_vis, "Realtime Call native checkbox visible for raw_audio_output models")
-
-    old_rt_toggle = '_rtNativeCb&&S("change",_rtNativeCb,()=>{window.__owuiSetNativeAudioWorkflowEnabled?.(_rtNativeCb.checked);_rtPrevLlmSig="";_rtPrevCfgSig="";const br=C();if(br?.connected){const mid=String(br.activeLlmId||br.selectedLlmId||"").trim();br.setAudioInputMode?.(window.__owuiGetRealtimeAudioInputMode?.(mid)||"transcript_only")}});'
-    new_rt_toggle = '_rtNativeCb&&S("change",_rtNativeCb,()=>{window.__owuiSetNativeAudioWorkflowEnabled?.(_rtNativeCb.checked);_rtPrevLlmSig="";_rtPrevCfgSig="";const br=C();if(br?.connected){const mid=String(br.activeLlmId||br.selectedLlmId||"").trim();br.setAudioInputMode?.(window.__owuiGetRealtimeAudioInputMode?.(mid)||"transcript_only");br.setAudioOutputMode?.(window.__owuiGetRealtimeAudioOutputMode?.(mid)||"tts_pipeline")}});'
-    content = _replace_once(content, old_rt_toggle, new_rt_toggle, "CallOverlay _rtNativeCb sends bridge.audio_output_mode")
-
+    # 6. Realtime Call Mode native audio output support (WS auth frame + live bridge setter)
     old_rt_setter = 'setAudioInputMode(m0){if(this.connected)this.send({type:"bridge.audio_input_mode",mode:m0==="raw_audio"?"raw_audio":"transcript_only"})}'
     new_rt_setter = (
         'setAudioInputMode(m0){if(this.connected)this.send({type:"bridge.audio_input_mode",mode:m0==="raw_audio"?"raw_audio":"transcript_only"})}'

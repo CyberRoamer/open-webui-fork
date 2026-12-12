@@ -74,7 +74,7 @@ _VOICE_MODEL_RE = re.compile(r'^[a-zA-Z0-9._:@/-]{1,200}$')
 _TTS_ENGINE_RE = re.compile(r'^[a-zA-Z0-9_-]{1,64}$')
 _TTS_VOICE_RE = re.compile(r'^[a-zA-Z0-9._:@/-]{1,128}$')
 
-_DEFAULT_LOAD_TIMEOUT_S = 45.0
+_DEFAULT_LOAD_TIMEOUT_S = 240.0
 _DEFAULT_LOAD_POLL_INTERVAL_S = 0.5
 _LOOP_STATE: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
@@ -97,7 +97,7 @@ def _load_timeout_seconds() -> float:
         val = float(os.environ.get('REALTIME_LOAD_TIMEOUT_SECONDS', _DEFAULT_LOAD_TIMEOUT_S))
     except (TypeError, ValueError):
         val = _DEFAULT_LOAD_TIMEOUT_S
-    return min(180.0, max(1.0, val))
+    return min(600.0, max(1.0, val))
 
 
 def _load_poll_interval_seconds() -> float:
@@ -848,9 +848,16 @@ async def ensure_shared_voice_llm_ready(
     )
     if st.get('_legacy_gateway'):
         return st
+    v_sess = st.get('voice_session') if isinstance(st.get('voice_session'), dict) else None
+    v_sess_matches = bool(
+        v_sess is not None
+        and v_sess.get('status') == 'active'
+        and (tts_vram is None or v_sess.get('tts_vram_requested') == tts_vram)
+        and (stt_vram is None or v_sess.get('stt_vram_requested') == stt_vram)
+    )
     needs_realtime_vram_prepare = (mode or '').strip().lower() == 'realtime' and (
         tts_vram is not None or stt_vram is not None
-    )
+    ) and not v_sess_matches
     if st.get('ready') is True and not needs_realtime_vram_prepare:
         await _emit('model_ready', st, (st.get('progress') or {}).get('message'))
         return st
@@ -1855,8 +1862,8 @@ async def realtime_call(ws: WebSocket):
             }
         )
 
-        async with asyncio.timeout(60):
-            async with asyncio.timeout(15):
+        async with asyncio.timeout(90):
+            async with asyncio.timeout(30):
                 is_gateway = prepared_model.get('source') != 'direct_provider'
                 ws_url, headers = await _get_realtime_connection(
                     config,
