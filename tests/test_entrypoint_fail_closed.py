@@ -189,6 +189,24 @@ class TestOpenWebUIEntrypointsFailClosed(unittest.TestCase):
                 self.assertIn(invalid_label, res.stderr)
                 self.assertFalse((app_dir / "build" / ".patch-asset-manifest.json").exists())
 
+    def test_6_container_healthchecks_support_cold_boot_port_env_and_error_logs(self):
+        root = PATCHES_V0135.parent.parent
+        dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("--start-period=120s", dockerfile)
+        self.assertIn("--retries=10", dockerfile)
+        self.assertIn('curl -fsS "http://127.0.0.1:${PORT:-8080}/health" || exit 1', dockerfile)
+        self.assertNotIn("curl -s -f http://localhost:8080/health", dockerfile)
+
+        for compose_name in ("docker-compose.coolify.yml", "docker-compose.yml.template"):
+            raw = (root / compose_name).read_text(encoding="utf-8")
+            self.assertIn("start_period: 120s", raw, f"{compose_name} missing cold-boot start_period")
+            self.assertIn("retries: 10", raw, f"{compose_name} retries too low for cold boot")
+            self.assertIn(
+                'curl -fsS http://127.0.0.1:$${PORT:-8080}/health || exit 1',
+                raw,
+                f"{compose_name} must use curl -fsS and runtime $$PORT healthcheck",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

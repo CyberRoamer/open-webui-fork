@@ -57,7 +57,7 @@ RUN chmod 0755 /opt/realtime-patch/entrypoint.sh && \
 
 EXPOSE 8080
 
-HEALTHCHECK --interval=10s --timeout=5s --retries=5 --start-period=20s \
-  CMD curl -s -f http://localhost:8080/health || exit 1
+HEALTHCHECK --interval=15s --timeout=10s --retries=10 --start-period=120s \
+  CMD curl -fsS "http://127.0.0.1:${PORT:-8080}/health" || exit 1
 
 ENTRYPOINT ["/bin/bash", "/opt/realtime-patch/entrypoint.sh"]

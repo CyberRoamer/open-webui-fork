@@ -140,7 +140,7 @@ log_info "Starting container '$TARGET_CONTAINER' on port $TARGET_PORT..."
 $COMPOSE_CMD up -d
 
 log_info "Waiting for Open WebUI to achieve healthy state..."
-MAX_WAIT=120
+MAX_WAIT=180
 WAIT_COUNT=0
 HEALTHY=false
 
