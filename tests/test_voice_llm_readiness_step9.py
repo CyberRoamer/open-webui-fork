@@ -1744,6 +1744,190 @@ console.log("STD_LOCK_HELPER_OK");
         self.assertIn("payload['session_id'] = str(session_id).strip()", art_src)
         self.assertIn("payload['action'] = str(action).strip().lower()", art_src)
 
+    def test_std_voice_preserves_unlocked_audiocontext_and_hardens_vad(self):
+        b1_txt = (PATCHES_V0135 / "B1EqPYAs.js").read_text(encoding="utf-8")
+        for needle in (
+            "_unlockStdAudioCtx();_bindStdGesture(!0);",
+            "Be=(keepCtx=!1)=>{",
+            "if(!keepCtx){try{_e&&_e.state!==\"closed\"&&_e.close().catch(()=>{})}catch{}_e=void 0;r(_acSusp,!1)}",
+            "re=vt=>{Be(!0);",
+            "vadSeq:0",
+            "Mic paused — click or tap to resume",
+        ):
+            self.assertIn(needle, b1_txt)
+
+        a1 = b1_txt.index("_syncAcSusp=()")
+        b1_end = b1_txt.index("_abortStdStt=()")
+        sig_js = b1_txt[a1:b1_end].rstrip(",")
+
+        a_cap = b1_txt.index("Ct=-55,_CAP_SR=16000")
+        b_cap = b1_txt.index(",_blobName=", a_cap)
+        cap_js = b1_txt[a_cap:b_cap]
+
+        a_be = b1_txt.index("Be=(keepCtx=!1)=>{", b1_end)
+        b_be = b1_txt.index("_cap.startVad()}") + len("_cap.startVad()}")
+        be_re_js = b1_txt[a_be:b_be]
+
+        node_bin = shutil.which("node")
+        self.assertIsNotNone(node_bin)
+        js_test = f"""
+import assert from "node:assert/strict";
+let userActivation = true;
+let nowMs = 1_000_000;
+Date.now = () => nowMs;
+let rafQueue = [];
+globalThis.cancelAnimationFrame = id => {{ rafQueue = rafQueue.filter(r => r.id !== id); }};
+globalThis.Blob = class {{ constructor(parts, opts) {{ this.parts = parts; this.type = opts?.type || ""; }} }};
+globalThis.URL = {{ createObjectURL: () => "blob:test", revokeObjectURL: () => {{}} }};
+const listeners = new Map();
+globalThis.document = {{
+  addEventListener: (ev, fn) => listeners.set(ev, fn),
+  removeEventListener: (ev, fn) => {{ if (listeners.get(ev) === fn) listeners.delete(ev); }},
+}};
+let createdContexts = [];
+let freqBins = new Uint8Array(1024);
+let timeBytes = new Uint8Array(2048).fill(128);
+class FakeAudioContext {{
+  constructor() {{
+    this.id = createdContexts.length + 1;
+    this.state = userActivation ? "running" : "suspended";
+    this.closedCount = 0;
+    this.sampleRate = 16000;
+    this.destination = {{}};
+    this.audioWorklet = null;
+    createdContexts.push(this);
+  }}
+  resume() {{
+    if (userActivation) {{
+      this.state = "running";
+      this.onstatechange?.();
+      return Promise.resolve();
+    }}
+    return Promise.resolve();
+  }}
+  close() {{
+    this.state = "closed";
+    this.closedCount += 1;
+    return Promise.resolve();
+  }}
+  createMediaStreamSource(vt) {{ return {{ stream: vt, connect: () => {{}}, disconnect: () => {{}} }}; }}
+  createAnalyser() {{
+    return {{
+      frequencyBinCount: freqBins.length,
+      fftSize: timeBytes.length,
+      minDecibels: -55,
+      maxDecibels: -30,
+      connect: () => {{}},
+      getByteFrequencyData: dst => dst.set(freqBins),
+      getByteTimeDomainData: dst => dst.set(timeBytes),
+    }};
+  }}
+  createGain() {{ return {{ gain: {{ value: 0 }}, connect: () => {{}}, disconnect: () => {{}} }}; }}
+  createScriptProcessor() {{ return {{ onaudioprocess: null, connect: () => {{}}, disconnect: () => {{}} }}; }}
+}}
+globalThis.window = globalThis;
+globalThis.AudioContext = FakeAudioContext;
+let nextRafId = 1;
+window.requestAnimationFrame = fn => {{
+  const id = nextRafId++;
+  rafQueue.push({{ id, fn }});
+  return id;
+}};
+const stepRaf = () => {{
+  const batch = rafQueue.splice(0, rafQueue.length);
+  for (const item of batch) item.fn();
+}};
+
+// Minimal Svelte signal stubs matching compiled G4 identifiers
+const u = v => ({{ v }});
+const e = s => s.v;
+const r = (s, v) => (s.v = v);
+let _e, ae, q = {{ id: "mic-1", getAudioTracks: () => [{{ stop() {{}} }}] }};
+let te, Ie = !1, Se = [], _acResTs = 0;
+let startCalls = 0, stopCalls = 0, mockRecState = "inactive";
+let D = u(!1), z = u(!1), xe = u(!1), he = u(0), ee = u(!1), fe = u(!1), _srvBusy = u(!1), _voiceRunning = u(!1), _acSusp = u(!1), _capRole = u("");
+let _auRes = u(!1), _auSub = u(!1), _auAnsStt = u(!1), _auVoiceSt = u("idle");
+const d = () => !0, c = () => ({{ voiceInterruption: !1 }});
+const _auListenAllowed = () => !1, _auBlk = () => !1, _auCur = () => null, _auVoiceStopPrompt = () => {{}};
+const _setCap = (rl, tx) => {{ r(_capRole, rl); }}, $e = () => {{}};
+
+let {sig_js};
+let {cap_js};
+te = {{
+  get state() {{ return _cap.mode === "pcm" ? (_cap.rec ? "recording" : "inactive") : mockRecState; }},
+  start() {{ startCalls++; _cap.rec = true; }},
+  stop() {{ stopCalls++; _cap.rec = false; }},
+}};
+let {be_re_js};
+
+// 1) Synchronous Start click unlocks AudioContext BEFORE slow async LLM readiness wait (>5s expires activation)
+const ctx0 = _unlockStdAudioCtx();
+assert.equal(ctx0.state, "running");
+userActivation = false;
+r(_voiceRunning, !0);
+
+// 98 seconds later, lt() calls re(q): MUST reuse ctx0 cleanly instead of closing it and spawning a suspended context!
+re(q);
+assert.equal(createdContexts.length, 1, "re(q) must preserve pre-warmed AudioContext");
+assert.equal(_e, ctx0);
+assert.equal(_e.state, "running");
+assert.equal(ctx0.closedCount, 0);
+assert.equal(e(_acSusp), !1);
+
+// 2) Single-bin 60Hz/floor hum must NOT falsely hold speech active
+freqBins.fill(0);
+freqBins[2] = 40; // bin 2 (47Hz hum)
+freqBins[5] = 8;  // sub-threshold noise
+stepRaf();
+assert.equal(e(z), !1, "Single-bin hum must not start recording");
+assert.equal(startCalls, 0);
+
+// 3) Real multi-bin speech triggers recording, then 2s silence stops cleanly
+freqBins[4] = 35; freqBins[8] = 42; freqBins[15] = 28;
+stepRaf();
+assert.equal(e(z), !0, "Multi-bin speech must start recording");
+assert.equal(startCalls, 1);
+
+nowMs += 2100;
+freqBins.fill(0);
+freqBins[1] = 25; // persistent low-bin noise shouldn't block 2s silence finalization
+stepRaf();
+assert.equal(stopCalls, 1, "Silence after speech must call te.stop()");
+assert.equal(Ie, !0, "Finalize flag Ie must be set on speech end");
+
+// 4) Max utterance duration (45s) finalizes even if continuous ambient sound keeps _spOn true
+_cap.startVad();
+freqBins[4] = 50; freqBins[9] = 50; freqBins[20] = 50;
+stepRaf();
+assert.equal(e(z), !0);
+nowMs += 46_000;
+stepRaf(); // continuous noise, yet >45s elapsed -> forces finalize!
+assert.equal(stopCalls, 2, "Continuous >45s audio must force te.stop() instead of hanging forever");
+
+// 5) If te.state was not recording when finalizing, Mt recovers cleanly and keeps RAF alive
+_cap.startVad();
+const badTe = {{ get state() {{ return "inactive"; }}, start() {{}}, stop() {{}} }};
+te = badTe;
+freqBins[4] = 50; freqBins[9] = 50; freqBins[20] = 50;
+stepRaf();
+assert.equal(e(z), !0);
+nowMs += 2100;
+freqBins.fill(0);
+const beforeRaf = rafQueue.length;
+stepRaf();
+assert.equal(e(z), !1, "Must reset z when te.state !== recording");
+assert.equal(rafQueue.length > 0, true, "RAF loop must survive when te.state !== recording");
+
+// 6) Explicit Stop (Ue) closes pre-warmed AudioContext
+await Ue();
+assert.equal(ctx0.closedCount, 1);
+assert.equal(_e, void 0);
+console.log("STD_AUDIOCONTEXT_VAD_OK");
+"""
+        proc = subprocess.run([node_bin, "--input-type=module", "-e", js_test], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertIn("STD_AUDIOCONTEXT_VAD_OK", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
