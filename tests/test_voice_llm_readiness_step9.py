@@ -232,11 +232,15 @@ assert.equal(window.__owuiGetVoiceSttVramEnabled(), true);
 window.__owuiSyncVoiceLlmControls({{ selEl: sel, toggleBtn, nativeInWrap, nativeInCb, nativeOutWrap, nativeOutCb, ttsVramWrap, ttsVramCb, sttVramWrap, sttVramCb }}, snAudio, {{ selectedModel: "omni-audio", activeModel: "", listening: false, mode: "realtime" }});
 assert.equal(nativeInWrap.style.display, "inline-flex");
 assert.equal(nativeOutWrap.style.display, "inline-flex");
+assert.equal(ttsVramCb.checked, false);
+assert.equal(ttsVramCb.disabled, true);
+assert.equal(window.__owuiGetVoiceTtsVramEnabled(), true);
 window.__owuiSyncVoiceLlmControls({{ selEl: sel, toggleBtn, nativeInWrap, nativeInCb, nativeOutWrap, nativeOutCb, ttsVramWrap, ttsVramCb, sttVramWrap, sttVramCb }}, snAudio, {{ selectedModel: "gemma-e4b", activeModel: "", listening: false, mode: "realtime" }});
 assert.equal(nativeInWrap.style.display, "inline-flex");
 assert.equal(nativeOutWrap.style.display, "none");
 assert.equal(ttsVramWrap.style.display, "inline-flex");
 assert.equal(ttsVramCb.checked, true);
+assert.equal(ttsVramCb.disabled, false);
 assert.equal(sttVramWrap.style.display, "inline-flex");
 assert.equal(sttVramCb.checked, true);
 assert.equal(toggleBtn.textContent, "Start");
@@ -1200,7 +1204,9 @@ assert.equal(nativeInCb.checked, true);
 assert.equal(nativeOutWrap.style.display, "inline-flex");
 assert.equal(nativeOutCb.checked, true);
 assert.equal(ttsVramWrap.style.display, "inline-flex");
-assert.equal(ttsVramCb.checked, true);
+assert.equal(ttsVramCb.checked, false);
+assert.equal(ttsVramCb.disabled, true);
+assert.equal(window.__owuiGetVoiceTtsVramEnabled(), true);
 assert.equal(sttVramWrap.style.display, "inline-flex");
 assert.equal(sttVramCb.checked, true);
 
@@ -1210,6 +1216,8 @@ window.__owuiSyncVoiceLlmControls(
   {{ ...snap, ready: false, active_model: "glm-4.7-flash" }},
   {{ selectedModel: "gemma-e4b", activeModel: "glm-4.7-flash", listening: false, mode: "realtime" }}
 );
+assert.equal(ttsVramCb.checked, true);
+assert.equal(ttsVramCb.disabled, false);
 assert.equal(nativeInWrap.style.display, "inline-flex");
 assert.equal(nativeOutWrap.style.display, "none");
 
@@ -1713,6 +1721,9 @@ console.log("STD_LOCK_HELPER_OK");
             "window.__owuiGetActiveStdVoiceSessionId?.()",
             "_ttsVramCb&&S(\"change\",_ttsVramCb",
             "_sttVramCb&&S(\"change\",_sttVramCb",
+            'flex-wrap items-center justify-center gap-x-2 gap-y-1 max-w-full rounded-2xl',
+            'style="min-width:8rem;max-width:min(14rem,56vw)"',
+            'ttsEngine:_useNatOut?"native_audio"',
         ):
             self.assertIn(needle, b1_txt)
 

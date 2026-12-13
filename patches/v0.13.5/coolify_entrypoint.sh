@@ -171,7 +171,7 @@ apply_verified_patch \
   "${APP_DIR}/build/_app/immutable/chunks/B1EqPYAs.js.orig" \
   "${PATCH_DIR}/B1EqPYAs.js" \
   "29d6b2a2e76eff38c3bd7602c006459ed8d19c405eeaa06b28da52b81347e31c" \
-  "2bffdc174605e473dc1a1f031a8e43b710ea5104b7db8a8cc8f911c14e559eec"
+  "a5608f4e9f9263d43e00fdc7e3422843f2847e887880f3739a59b8f57c5486ad"
 
 apply_verified_patch \
   "CaoI0pp2.js" \
