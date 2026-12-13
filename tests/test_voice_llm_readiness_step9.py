@@ -1756,15 +1756,19 @@ console.log("STD_LOCK_HELPER_OK");
         ):
             self.assertIn(needle, b1_txt)
 
-        a1 = b1_txt.index("_syncAcSusp=()")
-        b1_end = b1_txt.index("_abortStdStt=()")
+        a1 = b1_txt.index("_llmEpBox={v:0},")
+        b1_end = b1_txt.index(",_initStdVoice=()") if ",_initStdVoice=()" in b1_txt else b1_txt.index(",_initStdVoice=async")
         sig_js = b1_txt[a1:b1_end].rstrip(",")
 
         a_cap = b1_txt.index("Ct=-55,_CAP_SR=16000")
         b_cap = b1_txt.index(",_blobName=", a_cap)
         cap_js = b1_txt[a_cap:b_cap]
 
-        a_be = b1_txt.index("Be=(keepCtx=!1)=>{", b1_end)
+        a_zy = b1_txt.index("_blobName=", b_cap)
+        b_zy = b1_txt.index(",_onDevChg=", a_zy)
+        zt_yt_js = b1_txt[a_zy:b_zy]
+
+        a_be = b1_txt.index("Be=(keepCtx=!1)=>{", b_zy)
         b_be = b1_txt.index("_cap.startVad()}") + len("_cap.startVad()}")
         be_re_js = b1_txt[a_be:b_be]
 
@@ -1777,12 +1781,24 @@ let nowMs = 1_000_000;
 Date.now = () => nowMs;
 let rafQueue = [];
 globalThis.cancelAnimationFrame = id => {{ rafQueue = rafQueue.filter(r => r.id !== id); }};
-globalThis.Blob = class {{ constructor(parts, opts) {{ this.parts = parts; this.type = opts?.type || ""; }} }};
+globalThis.Blob = class {{
+  constructor(parts, opts) {{
+    this.parts = parts;
+    this.type = opts?.type || "";
+    this.size = parts.reduce((n, p) => n + (p?.byteLength ?? p?.length ?? p?.size ?? 0), 0);
+  }}
+}};
 globalThis.URL = {{ createObjectURL: () => "blob:test", revokeObjectURL: () => {{}} }};
 const listeners = new Map();
 globalThis.document = {{
   addEventListener: (ev, fn) => listeners.set(ev, fn),
   removeEventListener: (ev, fn) => {{ if (listeners.get(ev) === fn) listeners.delete(ev); }},
+}};
+globalThis.localStorage = {{ token: "tok-test", getItem: () => null }};
+let sttRequests = [];
+globalThis.fetch = async (url, init) => {{
+  sttRequests.push({{ url: String(url), headers: init?.headers || {{}}, body: init?.body }});
+  return {{ ok: true, status: 200, async json() {{ return {{ text: "Hello test phrase" }}; }} }};
 }};
 let createdContexts = [];
 let freqBins = new Uint8Array(1024);
@@ -1843,20 +1859,31 @@ const u = v => ({{ v }});
 const e = s => s.v;
 const r = (s, v) => (s.v = v);
 let _e, ae, q = {{ id: "mic-1", getAudioTracks: () => [{{ stop() {{}} }}] }};
-let te, Ie = !1, Se = [], _acResTs = 0;
-let startCalls = 0, stopCalls = 0, mockRecState = "inactive";
-let D = u(!1), z = u(!1), xe = u(!1), he = u(0), ee = u(!1), fe = u(!1), _srvBusy = u(!1), _voiceRunning = u(!1), _acSusp = u(!1), _capRole = u("");
-let _auRes = u(!1), _auSub = u(!1), _auAnsStt = u(!1), _auVoiceSt = u("idle");
-const d = () => !0, c = () => ({{ voiceInterruption: !1 }});
+let te, Ie = !1, Se = [], B = null, _acResTs = 0;
+const P = u(null), _srvBusy = u(!1), _hasSpoken = u(!1), _auVoiceSt = u("idle"), _auAnsStt = u(!1), _auRes = u(!1), _auSub = u(!1);
+const D = u(!1), z = u(!1), xe = u(!1), he = u(0), ee = u(!1), fe = u(!1), _voiceRunning = u(!1), _acSusp = u(!1), _capRole = u("");
+const _sttLocal = u(""), _sttModelLocal = u("large-v3-turbo"), _sttEnforce = u(!1), _llmSel = u("glm-4.7-flash-q4_k_m"), _activeLlm = u("glm-4.7-flash-q4_k_m");
+const B0 = "/api/v1/audio";
+const d = () => !0, c = () => ({{ voiceInterruption: !1, audio: {{ stt: {{}} }} }}), W = () => "glm-4.7-flash-q4_k_m";
+const $a = async () => {{}}, Nt = {{ error: m => {{ throw new Error("Unexpected toast error: " + m); }} }};
+const bp = (blob, name) => ({{ blob, name }});
+const _sttNorm = v => String(v || "").trim().toLowerCase();
+const _effSttModel = () => "large-v3-turbo";
 const _auListenAllowed = () => !1, _auBlk = () => !1, _auCur = () => null, _auVoiceStopPrompt = () => {{}};
 const _setCap = (rl, tx) => {{ r(_capRole, rl); }}, $e = () => {{}};
+let submittedPrompts = [];
+const U = () => async (text, opts) => {{ submittedPrompts.push({{ text, opts }}); return {{ status: "submitted" }}; }};
 
-let {sig_js};
+// Declare extracted G4 const bindings as const so any accidental const reassignment throws TypeError!
+const {sig_js};
 let {cap_js};
+let startCalls = 0, stopCalls = 0, ltCalls = 0, mockRecState = "inactive";
+let {zt_yt_js};
+const lt = () => {{ ltCalls++; _cap.startVad?.(); }};
 te = {{
   get state() {{ return _cap.mode === "pcm" ? (_cap.rec ? "recording" : "inactive") : mockRecState; }},
   start() {{ startCalls++; _cap.rec = true; }},
-  stop() {{ stopCalls++; _cap.rec = false; }},
+  stop() {{ stopCalls++; _cap.rec = false; yt(!0); }},
 }};
 let {be_re_js};
 
@@ -1882,20 +1909,28 @@ stepRaf();
 assert.equal(e(z), !1, "Single-bin hum must not start recording");
 assert.equal(startCalls, 0);
 
-// 3) Real multi-bin speech triggers recording, then 2s silence stops cleanly
+// 3) Real multi-bin speech triggers recording, accumulates PCM, then 2s silence runs yt->zt->STT->U() with zero TypeError!
 freqBins[4] = 35; freqBins[8] = 42; freqBins[15] = 28;
 stepRaf();
 assert.equal(e(z), !0, "Multi-bin speech must start recording");
 assert.equal(startCalls, 1);
+_cap.mode = "pcm";
+_pushPcm(new Float32Array(2048).fill(0.1));
 
 nowMs += 2100;
 freqBins.fill(0);
 freqBins[1] = 25; // persistent low-bin noise shouldn't block 2s silence finalization
 stepRaf();
 assert.equal(stopCalls, 1, "Silence after speech must call te.stop()");
-assert.equal(Ie, !0, "Finalize flag Ie must be set on speech end");
+assert.equal(Ie, !1, "yt(!0) must consume finalize flag Ie");
+await new Promise(rs => setTimeout(rs, 20));
+assert.equal(sttRequests.length, 1, "zt() must POST captured WAV to /transcriptions without const assignment TypeError");
+assert.equal(submittedPrompts.length, 1, "zt() must submit transcribed text through U()");
+assert.equal(submittedPrompts[0].text, "Hello test phrase");
+assert.equal(_stdSttBox.v, null, "_stdSttBox must reset cleanly after turn");
 
-// 4) Max utterance duration (45s) finalizes even if continuous ambient sound keeps _spOn true
+// 4) Max utterance duration (45s) finalizes even if continuous ambient sound keeps _spOn true (after assistant turn finishes)
+r(_srvBusy, !1);
 _cap.startVad();
 freqBins[4] = 50; freqBins[9] = 50; freqBins[20] = 50;
 stepRaf();
@@ -1913,7 +1948,6 @@ stepRaf();
 assert.equal(e(z), !0);
 nowMs += 2100;
 freqBins.fill(0);
-const beforeRaf = rafQueue.length;
 stepRaf();
 assert.equal(e(z), !1, "Must reset z when te.state !== recording");
 assert.equal(rafQueue.length > 0, true, "RAF loop must survive when te.state !== recording");
