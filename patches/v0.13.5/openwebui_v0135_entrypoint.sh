@@ -81,7 +81,7 @@ apply_verified_patch \
   "${APP_DIR}/build/_app/immutable/chunks/B1EqPYAs.js.orig" \
   "${PATCH_DIR}/B1EqPYAs.js" \
   "29d6b2a2e76eff38c3bd7602c006459ed8d19c405eeaa06b28da52b81347e31c" \
-  "6f0c3acb4f79d7af46bac9b89fd92acff44ae7e577513fde972fffa2b2d6c2e3"
+  "2bffdc174605e473dc1a1f031a8e43b710ea5104b7db8a8cc8f911c14e559eec"
 
 apply_verified_patch \
   "CaoI0pp2.js" \
@@ -113,7 +113,7 @@ apply_verified_patch \
   "${APP_DIR}/backend/open_webui/utils/middleware.py.orig" \
   "${PATCH_DIR}/middleware.py" \
   "919b4dc69c6356d65ed1198467710f00933de3b08825f5c5b96a5f3d5f066f7d" \
-  "a6d3b8db966525726afb5aa764f1e06ca5d3ab1b0327cf4c1af77b1c472951dd"
+  "c842c7a834637dc2940666d2ffc64c3558c49e275c6cf328055c37127b92ad05"
 
 apply_verified_patch \
   "headers.py" \
@@ -121,7 +121,7 @@ apply_verified_patch \
   "${APP_DIR}/backend/open_webui/utils/headers.py.orig" \
   "${PATCH_DIR}/headers.py" \
   "2601a71db5eadd258d5dc89b40023d4c470063357bdeafe939cbcda45a32a432" \
-  "cd887eca1e2c5608c75b267bd4bc831a91e1e3f9b27ba4a6a1070f1a53266215"
+  "17cca6259aa31fec455721e6dd8d41355f6223736c420fabdf34b90e87de419b"
 
 apply_verified_patch \
   "audio_init.py" \
@@ -129,7 +129,7 @@ apply_verified_patch \
   "${APP_DIR}/backend/open_webui/routers/audio/__init__.py.orig" \
   "${PATCH_DIR}/audio_init.py" \
   "f22233f795444da1773f07043e478b77f915bde5633580a9f231b4eed864dd40" \
-  "24a99bf756ed9f3ef10103a670dde196ee6b3e17517eeb6ab3c449b5b102058e"
+  "2037eebde4a06508db2e3bff8d124b4a9cecd1bf234f9a44e08e8e0e1332e959"
 
 apply_verified_patch \
   "audio_realtime.py" \
@@ -137,7 +137,7 @@ apply_verified_patch \
   "${APP_DIR}/backend/open_webui/routers/audio/realtime.py.orig" \
   "${PATCH_DIR}/audio_realtime.py" \
   "0226a1501401e08804c3501474de847e454d12f98ae938eb83cfc678e1b4a830" \
-  "00d082e08bc4e7167c21ca1c8e867469c57e76767cd08db666ae071f971427cb"
+  "fbd386a086c17a5c54d198be35b40407c817538251adc52e3014acf8f398c1a5"
 
 if [[ -f "${PATCH_DIR}/asset_versioner.py" ]]; then
   python3 "${PATCH_DIR}/asset_versioner.py" --build-dir "${APP_DIR}/build" --seeds B1EqPYAs.js CaoI0pp2.js

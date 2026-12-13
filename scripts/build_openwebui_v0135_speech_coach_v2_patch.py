@@ -922,12 +922,14 @@ if (typeof window !== "undefined" && !window.__speech_coach_v2_initialized) {
         if (coachMode === "practice" && refText) {
             fd.append("reference_text", refText);
         }
+        const _vsid = typeof window.__owuiGetActiveStdVoiceSessionId === "function" ? String(window.__owuiGetActiveStdVoiceSessionId() || "").trim() : "";
+        if (_vsid) fd.append("voice_session_id", _vsid);
         const ctrl = new AbortController();
         const tid = setTimeout(() => ctrl.abort(new Error("Speech Coach STT timed out after 35s")), 35000);
         try {
             const resp = await fetch("/api/v1/audio/transcriptions", {
                 method: "POST",
-                headers: { Accept: "application/json", authorization: `Bearer ${token}` },
+                headers: { Accept: "application/json", authorization: `Bearer ${token}`, ...(_vsid ? { "X-Voice-Session-ID": _vsid, "X-Voice-Mode": "true" } : {}) },
                 body: fd,
                 signal: ctrl.signal,
             });

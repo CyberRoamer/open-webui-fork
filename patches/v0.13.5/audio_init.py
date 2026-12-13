@@ -467,6 +467,14 @@ async def _tts_openai(request, payload, file_path, file_body_path, user):
     api_key = await Config.get('audio.tts.openai.api_key')
     api_base_url = await Config.get('audio.tts.openai.api_base_url')
 
+    voice_sid = (request.headers.get('x-voice-session-id') or '').strip()
+    is_voice_hdr = (request.headers.get('x-voice-mode') or '').strip().lower() in ('1', 'true', 'yes')
+    if voice_sid:
+        payload['voice_session_id'] = voice_sid
+        payload['is_voice_session'] = True
+    elif is_voice_hdr:
+        payload['is_voice_session'] = True
+
     headers = {
         'Content-Type': 'application/json',
         'Authorization': f'Bearer {api_key}',
@@ -476,6 +484,8 @@ async def _tts_openai(request, payload, file_path, file_body_path, user):
             or f'owui-tts-{uuid.uuid4().hex[:16]}'
         ),
     }
+    if voice_sid or is_voice_hdr:
+        headers['X-Voice-Mode'] = 'true'
     if ENABLE_FORWARD_USER_INFO_HEADERS:
         headers = include_user_info_headers(headers, user)
 
@@ -932,6 +942,9 @@ async def _transcribe_openai(request, file_path, filename, languages, file_dir, 
         api_base_url = await Config.get('audio.stt.openai.api_base_url')
         request_format = (await Config.get('audio.stt.openai.api_request_format') or 'multipart').lower()
 
+        metadata = metadata or {}
+        voice_sid = str(metadata.get('voice_session_id') or request.headers.get('x-voice-session-id') or '').strip()
+        is_voice_hdr = bool(voice_sid) or (request.headers.get('x-voice-mode') or '').strip().lower() in ('1', 'true', 'yes')
         headers = {
             'Authorization': f'Bearer {api_key}',
             'X-Request-ID': (
@@ -940,7 +953,8 @@ async def _transcribe_openai(request, file_path, filename, languages, file_dir, 
                 or f'owui-stt-{uuid.uuid4().hex[:16]}'
             ),
         }
-        metadata = metadata or {}
+        if is_voice_hdr:
+            headers['X-Voice-Mode'] = 'true'
 
         stt_profile = request.headers.get('x-stt-profile')
         if stt_profile:
@@ -957,6 +971,8 @@ async def _transcribe_openai(request, file_path, filename, languages, file_dir, 
                 coach_form.add_field('model', str(await Config.get('audio.stt.model') or 'whisper-1'))
                 if stt_model:
                     coach_form.add_field('stt_model', str(stt_model).strip())
+                if voice_sid:
+                    coach_form.add_field('voice_session_id', voice_sid)
                 coach_mode = (metadata.get('speech_coach_mode') or 'interactive').strip().lower()
                 is_practice = coach_mode == 'practice' or bool(metadata.get('reference_text'))
                 if is_practice:
@@ -1018,6 +1034,8 @@ async def _transcribe_openai(request, file_path, filename, languages, file_dir, 
             payload = {'model': await Config.get('audio.stt.model')}
             if stt_model:
                 payload['stt_model'] = str(stt_model).strip()
+            if voice_sid:
+                payload['voice_session_id'] = voice_sid
             if language and str(language).strip().lower() not in ('auto', 'detect', 'automatic'):
                 payload['language'] = str(language).strip()
                 if metadata.get('enforce_language') and str(metadata.get('enforce_language')).strip().lower() in ('1', 'true', 'yes', 'on'):
@@ -1609,6 +1627,7 @@ async def transcription(
     speech_coach_mode: Optional[str] = Form(None),
     target_language: Optional[str] = Form(None),
     reference_text: Optional[str] = Form(None),
+    voice_session_id: Optional[str] = Form(None),
     user=Depends(get_verified_user),
 ):
     if user.role != 'admin' and not await has_permission(user.id, 'chat.stt', await Config.get('user.permissions')):
@@ -1670,6 +1689,9 @@ async def transcription(
                 metadata['target_language'] = target_language
             if reference_text:
                 metadata['reference_text'] = reference_text
+            resolved_voice_sid = (voice_session_id or request.headers.get('x-voice-session-id') or '').strip()
+            if resolved_voice_sid:
+                metadata['voice_session_id'] = resolved_voice_sid
 
             result = await transcribe(request, file_path, metadata or None, user)
 
@@ -2159,6 +2181,11 @@ class VoiceLLMPrepareForm(BaseModel):
     voice_model_id: Optional[str] = None
     tts_vram: Optional[bool] = None
     stt_vram: Optional[bool] = None
+    session_id: Optional[str] = None
+    action: Optional[str] = None
+    tts_engine: Optional[str] = None
+    tts_variant: Optional[str] = None
+    stt_model: Optional[str] = None
 
 
 @router.get('/voice/readiness')
@@ -2194,6 +2221,11 @@ async def prepare_shared_voice_llm_route(
         voice_model_id=form_data.voice_model_id if form_data else None,
         tts_vram=form_data.tts_vram if form_data else None,
         stt_vram=form_data.stt_vram if form_data else None,
+        session_id=form_data.session_id if form_data else None,
+        action=form_data.action if form_data else None,
+        tts_engine=form_data.tts_engine if form_data else None,
+        tts_variant=form_data.tts_variant if form_data else None,
+        stt_model=form_data.stt_model if form_data else None,
         request=request,
         request_id=req_id,
     )

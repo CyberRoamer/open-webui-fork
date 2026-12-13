@@ -246,7 +246,8 @@ const s1 = await window.__owuiCheckVoiceLlm("", "standard");
 window.__owuiSyncVoiceLlmControls({{ selEl: sel, toggleBtn, nativeInWrap, nativeInCb, nativeOutWrap, nativeOutCb, ttsVramWrap, ttsVramCb, sttVramWrap, sttVramCb }}, s1, {{ selectedModel: "model-a", activeModel: "model-a", listening: false, mode: "standard" }});
 assert.equal(sel.value, "model-a");
 assert.equal(sel.disabled, false);
-assert.equal(ttsVramWrap.style.display, "none");
+assert.equal(ttsVramWrap.style.display, "inline-flex");
+assert.equal(sttVramWrap.style.display, "inline-flex");
 assert.equal(toggleBtn.textContent, "Start");
 assert.equal(toggleBtn.disabled, false);
 
@@ -1560,6 +1561,177 @@ console.log("SYNC_STT_TO_TTS_AUTO_OK");
         proc = subprocess.run([node_bin, "--input-type=module", "-e", js_test], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
         self.assertIn("SYNC_STT_TO_TTS_AUTO_OK", proc.stdout)
+
+    def test_ensure_voice_llm_ready_breaks_on_superseded_idle_and_stop_guards(self):
+        bundle = (PORTABLE_ROOT / "patches" / "v0.13.5" / "B1EqPYAs.js").read_text(encoding="utf-8")
+        for tok in (
+            "_abortStdStt=()=>",
+            "if(!d()||e(xe)||!e(_voiceRunning))return",
+            "const _ms=await navigator.mediaDevices.getUserMedia",
+            'if(!te||!d()||e(xe)||!e(_voiceRunning))',
+            'Me.abort(),vt&&(ie||e(_srvBusy))&&!_auCur()&&G()()',
+            '_nativeOutCb&&S("change",_nativeOutCb,',
+        ):
+            self.assertIn(tok, bundle, f"Expected Stop/NativeOut guard {tok!r} in B1EqPYAs.js")
+
+        node_bin = shutil.which("node")
+        self.assertIsNotNone(node_bin)
+        js_test = f"""
+import assert from "node:assert/strict";
+globalThis.window = globalThis;
+globalThis.localStorage = {{}};
+globalThis.document = {{ getElementById: () => null }};
+let polls = 0;
+globalThis.fetch = async (url) => {{
+  const u = String(url);
+  if (u.includes("/api/v1/audio/voice/prepare")) {{
+    return {{
+      ok: true, status: 200,
+      async json() {{
+        return {{
+          ready: false, status: "switching", loading: true,
+          active_model: "qwen3-omni", selected_model: "blackdolphin",
+          progress: {{ message: "Switching..." }}
+        }};
+      }}
+    }};
+  }}
+  if (u.includes("/api/v1/audio/voice/readiness")) {{
+    polls++;
+    if (polls === 1) {{
+      return {{
+        ok: true, status: 200,
+        async json() {{
+          return {{
+            ready: false, status: "load_required", loading: false,
+            active_model: null, selected_model: "blackdolphin",
+            eligible_models: [{{ id: "qwen3-omni", raw_audio_input: true, raw_audio_output: true }}, {{ id: "blackdolphin" }}]
+          }};
+        }}
+      }};
+    }}
+    return {{
+      ok: true, status: 200,
+      async json() {{
+        return {{
+          ready: false, status: "switch_required", loading: false,
+          active_model: "qwen3-omni", selected_model: "blackdolphin",
+          progress: {{ message: "Switching from 'qwen3-omni' to 'blackdolphin' required." }}
+        }};
+      }}
+    }};
+  }}
+  throw new Error("Unexpected url: " + u);
+}};
+{s9.VOICE_LLM_HELPER_JS}
+
+await assert.rejects(
+  () => window.__owuiEnsureVoiceLlmReady("standard", "blackdolphin", () => {{}}, () => false, {{ pollMs: 100, timeoutMs: 30000 }}),
+  /Switching from 'qwen3-omni' to 'blackdolphin' required/
+);
+assert.ok(polls <= 4, `Expected quick bailout instead of full timeout, polls=${{polls}}`);
+console.log("PREEMPTION_UNBLOCK_OK");
+"""
+        proc = subprocess.run([node_bin, "--input-type=module", "-e", js_test], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertIn("PREEMPTION_UNBLOCK_OK", proc.stdout)
+
+    def test_standard_voice_call_session_lock_vram_and_release_wiring(self):
+        import importlib.util
+        import shutil
+
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node binary unavailable")
+
+        spec = importlib.util.spec_from_file_location("s9_std_lock", SCRIPTS_DIR / "build_openwebui_v0135_voice_llm_readiness_patch.py")
+        s9 = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(s9)
+
+        calls = []
+        js_test = f"""
+import assert from "node:assert/strict";
+const store = {{}};
+globalThis.window = globalThis;
+globalThis.localStorage = {{
+  getItem: k => store[k] ?? null,
+  setItem: (k, v) => {{ store[k] = String(v); }},
+}};
+globalThis.document = {{ getElementById: () => null }};
+const calls = [];
+globalThis.fetch = async (url, init) => {{
+  calls.push({{ url: String(url), method: init?.method, keepalive: Boolean(init?.keepalive), body: JSON.parse(init?.body || "{{}}") }});
+  return {{
+    ok: true,
+    status: 200,
+    async json() {{
+      return {{ mode: "standard", ready: true, active_model: "model-a", selected_model: "model-a", eligible_models: [{{ id: "model-a" }}] }};
+    }}
+  }};
+}};
+{s9.VOICE_LLM_HELPER_JS}
+
+window.__owuiSetActiveStdVoiceSessionId("std-sess123");
+assert.equal(window.__owuiGetActiveStdVoiceSessionId(), "std-sess123");
+await window.__owuiPrepareVoiceLlm("model-a", "standard", "", {{
+  sessionId: "std-sess123",
+  ttsVram: true,
+  sttVram: false,
+  ttsEngine: "qwen3_tts",
+  sttModel: "large-v3-turbo",
+}});
+assert.equal(calls.length, 1);
+assert.equal(calls[0].body.mode, "standard");
+assert.equal(calls[0].body.session_id, "std-sess123");
+assert.equal(calls[0].body.tts_vram, true);
+assert.equal(calls[0].body.stt_vram, false);
+assert.equal(calls[0].body.tts_engine, "qwen3_tts");
+assert.equal(calls[0].body.stt_model, "large-v3-turbo");
+
+await window.__owuiReleaseVoiceSession("std-sess123", "standard", true);
+assert.equal(window.__owuiGetActiveStdVoiceSessionId(), "");
+assert.equal(calls.length, 2);
+assert.equal(calls[1].keepalive, true);
+assert.equal(calls[1].body.action, "release");
+assert.equal(calls[1].body.session_id, "std-sess123");
+assert.equal(calls[1].body.mode, "standard");
+
+// Duplicate release is a no-op once cleared
+await window.__owuiReleaseVoiceSession(window.__owuiGetActiveStdVoiceSessionId(), "standard");
+assert.equal(calls.length, 2);
+console.log("STD_LOCK_HELPER_OK");
+"""
+        proc = subprocess.run([node_bin, "--input-type=module", "-e", js_test], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertIn("STD_LOCK_HELPER_OK", proc.stdout)
+
+        b1_txt = (PATCHES_V0135 / "B1EqPYAs.js").read_text(encoding="utf-8")
+        for needle in (
+            "window.__owuiReleaseVoiceSession?.(",
+            '"X-Voice-Session-ID":_vSid',
+            'fd.append("voice_session_id",_vSid)',
+            "window.__owuiGetActiveStdVoiceSessionId?.()",
+            "_ttsVramCb&&S(\"change\",_ttsVramCb",
+            "_sttVramCb&&S(\"change\",_sttVramCb",
+        ):
+            self.assertIn(needle, b1_txt)
+
+        # Verify headers.py tunnels voice_session_id safely in X-Request-ID prefix with X-Voice-Mode: true
+        hdr_src = (PATCHES_V0135 / "headers.py").read_text(encoding="utf-8")
+        self.assertIn("headers['X-Voice-Session-Id'] = clean_voice_sid", hdr_src)
+        self.assertIn("f'{clean_voice_sid}--{cur_req_id}'[:128]", hdr_src)
+
+        mw_src = (PATCHES_V0135 / "middleware.py").read_text(encoding="utf-8")
+        self.assertIn("metadata['voice_session_id'] = raw_vsid.strip()", mw_src)
+
+        ai_src = (PATCHES_V0135 / "audio_init.py").read_text(encoding="utf-8")
+        self.assertIn("payload['voice_session_id'] = voice_sid", ai_src)
+        self.assertIn("payload['is_voice_session'] = True", ai_src)
+        self.assertIn("voice_session_id: Optional[str] = Form(None)", ai_src)
+
+        art_src = (PATCHES_V0135 / "audio_realtime.py").read_text(encoding="utf-8")
+        self.assertIn("payload['session_id'] = str(session_id).strip()", art_src)
+        self.assertIn("payload['action'] = str(action).strip().lower()", art_src)
 
 
 if __name__ == "__main__":

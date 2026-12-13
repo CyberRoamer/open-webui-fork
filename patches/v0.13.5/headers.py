@@ -1,4 +1,5 @@
 import logging
+import re
 import time
 import uuid
 from string import punctuation
@@ -240,6 +241,13 @@ async def get_headers_and_cookies(
     headers['X-Request-ID'] = str(req_id).strip() if req_id else f'owui-{uuid.uuid4().hex[:16]}'
     if isinstance(metadata, dict) and metadata.get('voice_mode'):
         headers['X-Voice-Mode'] = 'true'
+        raw_voice_sid = str(metadata.get('voice_session_id') or '').strip()
+        clean_voice_sid = re.sub(r'[^a-zA-Z0-9_-]', '', raw_voice_sid)[:48]
+        if clean_voice_sid:
+            headers['X-Voice-Session-Id'] = clean_voice_sid
+            cur_req_id = str(headers.get('X-Request-ID') or f'owui-{uuid.uuid4().hex[:16]}').strip()
+            if not cur_req_id.startswith(f'{clean_voice_sid}--'):
+                headers['X-Request-ID'] = f'{clean_voice_sid}--{cur_req_id}'[:128]
     if isinstance(metadata, dict) and metadata.get('task'):
         headers['X-OpenWebUI-Task'] = str(metadata['task']).strip()
     if isinstance(metadata, dict) and metadata.get('audio_input_mode'):

@@ -25,6 +25,8 @@ NATIVE_AUDIO_OUT_HELPER_JS = (
     "window.__owuiIsChatNativeAudioOutEnabled=()=>{try{return typeof localStorage>'u'||localStorage.getItem('owui_chat_native_audio_out')!=='false'}catch{return !0}};"
     "window.__owuiSetChatNativeAudioOutEnabled=val=>{try{typeof localStorage<'u'&&localStorage.setItem('owui_chat_native_audio_out',val?'true':'false')}catch{};window.__owuiSyncChatNativeAudioOutToggle?.(_curChatModels);return window.__owuiIsChatNativeAudioOutEnabled()};"
     "window.__owuiConsumeChatAudioOutConfig=modelIds=>{const ids=Array.isArray(modelIds)?modelIds.filter(Boolean):[];if(ids.length!==1)return null;if(!window.__owuiModelSupportsRawAudioOutput(ids[0]))return null;if(!window.__owuiIsChatNativeAudioOutEnabled())return null;return{enabled:!0,format:'wav'}};"
+    "window.__owuiConsumeCallAudioOutConfig=modelIds=>{const ids=Array.isArray(modelIds)?modelIds.filter(Boolean):[];if(ids.length!==1)return null;if(!window.__owuiModelSupportsRawAudioOutput(ids[0]))return null;if(typeof window.__owuiIsNativeAudioOutEnabled==='function'&&!window.__owuiIsNativeAudioOutEnabled())return null;return{enabled:!0,format:'wav'}};"
+    "window.__owuiShouldUseVoiceNativeAudioOut=(modelId,msgObj)=>{if(msgObj?.audio)return !0;const m=String(modelId||'').trim();if(!m)return !1;if(!window.__owuiModelSupportsRawAudioOutput(m))return !1;return typeof window.__owuiIsNativeAudioOutEnabled!=='function'||Boolean(window.__owuiIsNativeAudioOutEnabled())};"
     "window.__owuiRefreshChatAudioCaps=()=>{if(window.__owuiVoiceLlmSnap?.eligible_models)return Promise.resolve(window.__owuiVoiceLlmSnap);if(_capsFetchP)return _capsFetchP;"
     "const p=(typeof window.__owuiCheckVoiceLlm==='function'?window.__owuiCheckVoiceLlm('','standard'):(typeof fetch==='function'&&typeof localStorage<'u'&&localStorage?.token?fetch('/api/v1/audio/voice/readiness?mode=standard',{headers:{Accept:'application/json',authorization:`Bearer ${localStorage.token}`}}).then(r=>r.ok?r.json():null):Promise.resolve(null)));"
     "_capsFetchP=Promise.resolve(p).then(sn=>{window.__owuiSyncChatNativeAudioOutToggle?.(_curChatModels);return sn}).catch(()=>null).finally(()=>{_capsFetchP=null});return _capsFetchP};"
@@ -131,6 +133,7 @@ def apply_native_audio_out_patch(content: str) -> str:
     new_bm = (
         old_bm
         + '...(!L()&&!e(_t)?.connected&&window.__owuiConsumeChatAudioOutConfig?(()=>{const _nao=window.__owuiConsumeChatAudioOutConfig(e(Wt));return _nao?{native_audio_out:_nao}:{}})():{}),'
+        + '...(L()&&e(tt)==="current"&&!e(_t)?.connected&&window.__owuiConsumeCallAudioOutConfig?(()=>{const _vn=window.__owuiConsumeCallAudioOutConfig(e(Wt));return _vn?{native_audio_out:_vn}:{}})():{}),'
     )
     content = _replace_once(content, old_bm, new_bm, "Bm attach native_audio_out feature")
 
@@ -142,6 +145,51 @@ def apply_native_audio_out_patch(content: str) -> str:
     old_zr_play = 'c().responseAutoPlayback&&!L()&&!e(_t)?.connected&&(await $a(),document.getElementById(`speak-button-${H.id}`)?.click()),'
     new_zr_play = '(H.audio&&!L()&&!e(_t)?.connected?(await $a(),window.__owuiPlayNativeChatAudio?.(H)):(c().responseAutoPlayback&&!L()&&!e(_t)?.connected&&(await $a(),document.getElementById(`speak-button-${H.id}`)?.click()))),'
     content = _replace_once(content, old_zr_play, new_zr_play, "zr play native chat audio before TTS playback")
+
+    # 5b. Standard CallOverlay (G4) Native Audio Out: skip redundant streaming TTS when raw audio output is active, forward H.audio in chat:finish, and play natively in G4 Je
+    old_sn = 'const Sn=(_,H=!1)=>{if(_.error||!L()||e(tt)!=="current")return;'
+    new_sn = 'const Sn=(_,H=!1)=>{if(_.error||!L()||e(tt)!=="current")return;if(!e(_t)?.connected&&window.__owuiShouldUseVoiceNativeAudioOut?.(_?.model||e(Wt)?.[0],_))return;'
+    content = _replace_once(content, old_sn, new_sn, "Sn skip external TTS when G4 native audio out is enabled")
+
+    old_fin_zr = 'Sn(H,!0),Fa.dispatchEvent(new CustomEvent("chat:finish",{detail:{id:H.id,content:ks}}))'
+    new_fin_zr = 'Sn(H,!0),Fa.dispatchEvent(new CustomEvent("chat:finish",{detail:{id:H.id,content:ks,audio:H.audio||null}}))'
+    content = _replace_once(content, old_fin_zr, new_fin_zr, "zr chat:finish includes native H.audio")
+
+    old_fin_fb = 'if(tx.trim()){Sn(rm,!0),Fa.dispatchEvent(new CustomEvent("chat:finish",{detail:{id:rm.id,content:tx}}))}'
+    new_fin_fb = 'if(tx.trim()||rm.audio){Sn(rm,!0),Fa.dispatchEvent(new CustomEvent("chat:finish",{detail:{id:rm.id,content:tx,audio:rm.audio||null}}))}'
+    fb_cnt = content.count(old_fin_fb)
+    if fb_cnt != 2:
+        raise RuntimeError(f"Expected 2 fallback chat:finish matches, found {fb_cnt}")
+    content = content.replace(old_fin_fb, new_fin_fb)
+
+    old_g4_je = (
+        'Je=async vt=>{const{id:xt,content:ctTxt,chatId:ct}=vt.detail||{};'
+        'if(ct&&ue()&&ct!==ue())return;'
+        'if(xt&&Fe&&xt!==Fe){st[xt]=!0;_syncDbg();return}'
+        '_auMatchTurn(xt,ue())&&(_auActiveTurn&&(_auActiveTurn.finishedEarly=!0));'
+        'r(_auRes,!1),r(_srvBusy,!1),xt&&(st[xt]=!0),ie=!1,ctTxt&&window.__owuiSyncPracticeTargetFromReply?.(ctTxt),'
+        '_ttsLoopActive!==Fe&&!_hasActiveTtsFor(Fe)&&!_auCur()&&(r(fe,!1),r(_hasSpoken,!1)),_syncDbg()}'
+    )
+    new_g4_je = (
+        'Je=async vt=>{const{id:xt,content:ctTxt,chatId:ct,audio:aud0}=vt.detail||{};'
+        'if(ct&&ue()&&ct!==ue())return;'
+        'if(xt&&Fe&&xt!==Fe){st[xt]=!0;_syncDbg();return}'
+        '_auMatchTurn(xt,ue())&&(_auActiveTurn&&(_auActiveTurn.finishedEarly=!0));'
+        'r(_auRes,!1),r(_srvBusy,!1),xt&&(st[xt]=!0),ie=!1,ctTxt&&window.__owuiSyncPracticeTargetFromReply?.(ctTxt);'
+        'if(aud0&&xt&&Fe===xt&&_ttsUserAbortedMsg!==xt&&e(_voiceRunning)){'
+        'const _nUri=window.__owuiBuildWavDataUri?.(aud0);'
+        'if(_nUri){_ttsPendingSynth=_ttsPendingSynth.filter(it0=>{if(it0.msgId!==xt)return!0;it0.rec.cancelled=!0;it0.rec.abortCtrl?.abort();_revokeRecUrl(it0.rec);return!1});'
+        'for(const r0 of (pe[xt]||[])){r0.cancelled=!0;r0.abortCtrl?.abort();_revokeRecUrl(r0)}'
+        'if(!Me||Me.signal.aborted){Me=new AbortController}'
+        'const mm=_ttsMsgMeta[xt]||(_ttsMsgMeta[xt]={epoch:++_ttsEpoch,nextIdx:0,completed:0,failedIndices:[]});'
+        'const q0=pe[xt]=_ttsQueues[xt]=[];const idx=mm.nextIdx++;'
+        'q0.push({key:`${xt}:${idx}`,msgId:xt,epoch:mm.epoch,idx,text:String(ctTxt??""),status:"ready",attempts:1,audioUrl:_nUri,blobCreated:!1,emoji:null,abortCtrl:null,cancelled:!1});'
+        'st[xt]=!0;r(fe,!0),r(_hasSpoken,!0);if(_ttsLoopActive!==xt){Xe(xt,Me.signal)}_syncDbg();return}}'
+        'if(!aud0&&xt&&Fe===xt&&_ttsUserAbortedMsg!==xt&&e(_voiceRunning)&&String(ctTxt??"").trim()&&!(_ttsMsgMeta[xt]?.nextIdx>0)){'
+        'await ge({detail:{id:xt,content:ctTxt}});st[xt]=!0;_syncDbg();return}'
+        '_ttsLoopActive!==Fe&&!_hasActiveTtsFor(Fe)&&!_auCur()&&(r(fe,!1),r(_hasSpoken,!1)),_syncDbg()}'
+    )
+    content = _replace_once(content, old_g4_je, new_g4_je, "G4 Je native audio playback & TTS fallback")
 
     # 6. Realtime Call Mode native audio output support (WS auth frame + live bridge setter)
     old_rt_setter = 'setAudioInputMode(m0){if(this.connected)this.send({type:"bridge.audio_input_mode",mode:m0==="raw_audio"?"raw_audio":"transcript_only"})}'

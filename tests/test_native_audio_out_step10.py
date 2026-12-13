@@ -332,3 +332,63 @@ global.window = {{
         self.assertIn("headers['X-Audio-Output-Mode'] = audio_output_mode", rt_src)
         self.assertIn("setAudioOutputMode(m0)", b1_src)
         self.assertIn("audio_output_mode:window.__owuiGetRealtimeAudioOutputMode", b1_src)
+        self.assertIn("window.__owuiConsumeCallAudioOutConfig", b1_src)
+        self.assertIn("window.__owuiShouldUseVoiceNativeAudioOut", b1_src)
+        self.assertIn("audio:H.audio||null", b1_src)
+
+    def test_node_standard_call_overlay_native_audio_out_gating(self):
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node binary unavailable")
+
+        s9_spec = importlib.util.spec_from_file_location(
+            "step9_patcher",
+            SCRIPTS_DIR / "build_openwebui_v0135_voice_llm_readiness_patch.py",
+        )
+        s9_mod = importlib.util.module_from_spec(s9_spec)
+        s9_spec.loader.exec_module(s9_mod)
+
+        s10_spec = importlib.util.spec_from_file_location(
+            "step10_patcher",
+            SCRIPTS_DIR / "build_openwebui_v0135_native_audio_out_patch.py",
+        )
+        s10_mod = importlib.util.module_from_spec(s10_spec)
+        s10_spec.loader.exec_module(s10_mod)
+
+        js = f"""
+const assert = require("assert");
+const store = {{}};
+const makeEl = () => ({{ style: {{ display: "none" }}, attrs: {{}}, disabled: false, checked: true, children: [], classList: {{ s: new Set(), toggle(c, v) {{ v ? this.s.add(c) : this.s.delete(c); }} }}, setAttribute(k,v){{this.attrs[k]=String(v)}}, getAttribute(k){{return this.attrs[k]??null}}, removeAttribute(k){{delete this.attrs[k]}}, appendChild(c){{this.children.push(c)}}, replaceChildren(){{this.children=[]}}, addEventListener(){{}} }});
+global.localStorage = {{ getItem: k => (k in store ? store[k] : null), setItem: (k,v) => {{ store[k] = String(v); }} }};
+global.document = {{ body: null, createElement: () => makeEl(), getElementById: () => null, querySelector: () => null }};
+global.window = {{ addEventListener: () => {{}} }};
+{s9_mod.VOICE_LLM_HELPER_JS}
+{s10_mod.NATIVE_AUDIO_OUT_HELPER_JS}
+
+const sn = {{
+  ready: true, status: "ready", active_model: "qwen3-omni",
+  eligible_models: [
+    {{ id: "qwen3-omni", raw_audio_input: true, raw_audio_output: true }},
+    {{ id: "gemma-e4b", raw_audio_input: true, raw_audio_output: false }},
+  ]
+}};
+window.__owuiVoiceLlmSnap = sn;
+const selWrap = makeEl(), selEl = makeEl(), toggleBtn = makeEl(), nativeInWrap = makeEl(), nativeInCb = makeEl(), nativeOutWrap = makeEl(), nativeOutCb = makeEl();
+window.__owuiSyncVoiceLlmControls({{ selWrap, selEl, toggleBtn, nativeInWrap, nativeInCb, nativeOutWrap, nativeOutCb }}, sn, {{ selectedModel: "qwen3-omni", activeModel: "qwen3-omni", listening: false, mode: "standard" }});
+assert.strictEqual(nativeInWrap.style.display, "inline-flex");
+assert.strictEqual(nativeOutWrap.style.display, "inline-flex");
+assert.deepStrictEqual(window.__owuiConsumeCallAudioOutConfig(["qwen3-omni"]), {{ enabled: true, format: "wav" }});
+assert.strictEqual(window.__owuiShouldUseVoiceNativeAudioOut("qwen3-omni", {{}}), true);
+
+window.__owuiSetNativeAudioOutEnabled(false);
+assert.strictEqual(window.__owuiConsumeCallAudioOutConfig(["qwen3-omni"]), null);
+assert.strictEqual(window.__owuiShouldUseVoiceNativeAudioOut("qwen3-omni", {{}}), false);
+assert.strictEqual(window.__owuiShouldUseVoiceNativeAudioOut("qwen3-omni", {{ audio: {{ data: "AA==" }} }}), true);
+
+window.__owuiSetNativeAudioOutEnabled(true);
+window.__owuiSyncVoiceLlmControls({{ selWrap, selEl, toggleBtn, nativeInWrap, nativeInCb, nativeOutWrap, nativeOutCb }}, sn, {{ selectedModel: "gemma-e4b", activeModel: "qwen3-omni", listening: false, mode: "standard" }});
+assert.strictEqual(nativeOutWrap.style.display, "none");
+assert.strictEqual(window.__owuiConsumeCallAudioOutConfig(["gemma-e4b"]), null);
+"""
+        res = subprocess.run([node_bin, "-e", js], capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, f"Node test failed:\n{res.stderr}\n{res.stdout}")

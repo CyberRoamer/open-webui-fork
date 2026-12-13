@@ -2476,6 +2476,9 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                 elif 'enable_thinking' not in existing_template_kwargs:
                     form_data['chat_template_kwargs'] = {**existing_template_kwargs, 'enable_thinking': False}
             metadata['voice_mode'] = True
+            raw_vsid = features.get('voice_session_id')
+            if isinstance(raw_vsid, str) and raw_vsid.strip():
+                metadata['voice_session_id'] = raw_vsid.strip()
             if await Config.get('task.voice.prompt.enable'):
                 template = await Config.get('task.voice.prompt_template')
                 if not template:

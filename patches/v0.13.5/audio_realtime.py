@@ -764,6 +764,11 @@ async def prepare_shared_voice_llm(
     voice_model_id: Optional[str] = None,
     tts_vram: Optional[bool] = None,
     stt_vram: Optional[bool] = None,
+    session_id: Optional[str] = None,
+    action: Optional[str] = None,
+    tts_engine: Optional[str] = None,
+    tts_variant: Optional[str] = None,
+    stt_model: Optional[str] = None,
     request: Optional[Any] = None,
     config: Optional[dict] = None,
     request_id: Optional[str] = None,
@@ -792,6 +797,16 @@ async def prepare_shared_voice_llm(
         payload['tts_vram'] = bool(tts_vram)
     if stt_vram is not None:
         payload['stt_vram'] = bool(stt_vram)
+    if session_id and str(session_id).strip():
+        payload['session_id'] = str(session_id).strip()
+    if action and str(action).strip():
+        payload['action'] = str(action).strip().lower()
+    if tts_engine and str(tts_engine).strip():
+        payload['tts_engine'] = str(tts_engine).strip().lower()
+    if tts_variant and str(tts_variant).strip():
+        payload['tts_variant'] = str(tts_variant).strip()
+    if stt_model and str(stt_model).strip():
+        payload['stt_model'] = str(stt_model).strip()
     session = await get_session()
     try:
         async with asyncio.timeout(240):
