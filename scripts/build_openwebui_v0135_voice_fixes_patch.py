@@ -383,6 +383,17 @@ def apply_voice_fixes_patch(content: str) -> str:
     new_mc = '!Ce&&(!N()&&!re()||st()||Pe?.currentDirectory||e(Os)?.hasTerminalTabs()||Qa(Ge))&&(Ce=await Pl(_))'
     content = _replace_once(content, old_mc, new_mc, "Chat Mc pre-create persistent new chat")
 
+    old_bg_tasks = (
+        'background_tasks:{...!N()&&(!Pe||(va?.parentId??null)===null&&zn(Ce,Ge).length===2||e(ms)&&va?.parentId===e(ms))'
+        '?{title_generation:c()?.title?.auto??!0,tags_generation:c()?.autoTags??!0}:{},follow_up_generation:c()?.autoFollowUps??!0}'
+    )
+    new_bg_tasks = (
+        'background_tasks:{...!N()&&(!Pe||(va?.parentId??null)===null&&zn(Ce,Ge).length===2||e(ms)&&va?.parentId===e(ms)'
+        '||!C()||C()==="New Chat"||C()===b().t("New Chat"))'
+        '?{title_generation:c()?.title?.auto??!0,tags_generation:c()?.autoTags??!0}:{},follow_up_generation:c()?.autoFollowUps??!0}'
+    )
+    content = _replace_once(content, old_bg_tasks, new_bg_tasks, "Chat Qu untitled chat title_generation recovery")
+
     old_res = 'return Gr(Pe),{ok:!0,resumed:Boolean((Pe?.task_ids?.length??0)>0||Pe?.task_id)}}'
     new_res = 'return Gr(Pe),{ok:!0,resumed:Boolean((Pe?.task_ids?.length??0)>0||Pe?.task_id),messageId:_,chatId:a()||null}}'
     content = _replace_once(content, old_res, new_res, "Chat _auResolve turn metadata")

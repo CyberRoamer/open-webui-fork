@@ -3935,6 +3935,378 @@ def update_assistant_message_from_stream(assistant_message, raw) -> bool:
     return done
 
 
+_BG_TASK_STRIPPED_METADATA_KEYS = frozenset({
+    'audio',
+    'audio_input_mode',
+    'audio_output_mode',
+    'features',
+    'initial_output',
+    'modalities',
+    'request_id',
+    'voice_input_audio',
+    'voice_mode',
+    'voice_session_id',
+})
+_BG_TASK_STRIPPED_HEADER_KEYS = frozenset({
+    'x-audio-input-mode',
+    'x-audio-output-mode',
+    'x-correlation-id',
+    'x-request-id',
+    'x-voice-client-id',
+    'x-voice-mode',
+    'x-voice-session-id',
+})
+_DETAILS_OR_IMAGE_RE = re.compile(
+    r'<details\b[^<>]*>(?:(?!<details\b).)*?<\/details>|!\[[^\[\]]*\]\([^()]*\)',
+    flags=re.S | re.I,
+)
+_THINK_BLOCK_RE = re.compile(r'<think\b[^>]*>.*?</think>', flags=re.S | re.I)
+_THINK_OPEN_RE = re.compile(r'<think\b[^>]*>.*', flags=re.S | re.I)
+_TITLE_PREFIX_RE = re.compile(r'^(?:chat\s+)?title\s*:\s*', flags=re.I)
+
+
+def _sanitize_task_metadata(metadata: Any) -> dict:
+    if not isinstance(metadata, dict):
+        return {}
+    return {
+        k: (copy.deepcopy(v) if isinstance(v, (dict, list)) else v)
+        for k, v in metadata.items()
+        if k not in _BG_TASK_STRIPPED_METADATA_KEYS
+    }
+
+
+class _FilteredHeadersView:
+    """Case-insensitive header view stripping parent voice, audio, and request-id headers."""
+
+    def __init__(self, base_headers: Any):
+        entries: list[tuple[str, str]] = []
+        if base_headers is not None:
+            if hasattr(base_headers, 'items'):
+                entries = [
+                    (str(k), str(v))
+                    for k, v in base_headers.items()
+                    if str(k).lower() not in _BG_TASK_STRIPPED_HEADER_KEYS
+                ]
+            elif hasattr(base_headers, 'raw'):
+                entries = [
+                    (k.decode('latin-1'), v.decode('latin-1'))
+                    for k, v in base_headers.raw
+                    if k.decode('latin-1').lower() not in _BG_TASK_STRIPPED_HEADER_KEYS
+                ]
+        self._items = entries
+        self._by_lower: dict[str, str] = {}
+        for k, v in entries:
+            self._by_lower[k.lower()] = v
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._by_lower.get(str(key).lower(), default)
+
+    def getlist(self, key: str) -> list[str]:
+        target = str(key).lower()
+        return [v for k, v in self._items if k.lower() == target]
+
+    def items(self):
+        return list(self._items)
+
+    def keys(self):
+        return [k for k, _ in self._items]
+
+    def values(self):
+        return [v for _, v in self._items]
+
+    def __getitem__(self, key: str) -> str:
+        lower = str(key).lower()
+        if lower not in self._by_lower:
+            raise KeyError(key)
+        return self._by_lower[lower]
+
+    def __contains__(self, key: object) -> bool:
+        return isinstance(key, str) and key.lower() in self._by_lower
+
+    def __iter__(self):
+        return iter(self._by_lower)
+
+    def __len__(self) -> int:
+        return len(self._by_lower)
+
+
+class _TaskStateProxy:
+    """Per-task proxy over `request.state` keeping parent request state and metadata unmutated."""
+
+    def __init__(self, base_state: Any, clean_metadata: dict):
+        object.__setattr__(self, '_base_state', base_state)
+        object.__setattr__(self, '_overrides', {'metadata': clean_metadata})
+
+    def __getattr__(self, name: str) -> Any:
+        overrides = object.__getattribute__(self, '_overrides')
+        if name in overrides:
+            return overrides[name]
+        base_state = object.__getattribute__(self, '_base_state')
+        if base_state is None:
+            raise AttributeError(name)
+        return getattr(base_state, name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        object.__getattribute__(self, '_overrides')[name] = value
+
+    def __delattr__(self, name: str) -> None:
+        overrides = object.__getattribute__(self, '_overrides')
+        if name in overrides:
+            del overrides[name]
+
+
+class _BackgroundTaskRequest:
+    """Request proxy isolating background tasks from parent chat audio/voice metadata and headers."""
+
+    def __init__(self, base_request: Any, state: _TaskStateProxy, headers: _FilteredHeadersView):
+        self._base_request = base_request
+        self.state = state
+        self.headers = headers
+
+    def __getattr__(self, name: str) -> Any:
+        if self._base_request is None:
+            raise AttributeError(name)
+        return getattr(self._base_request, name)
+
+
+def _build_background_task_request(request: Any, metadata: Any = None) -> _BackgroundTaskRequest:
+    raw_state = getattr(request, 'state', None)
+    base_meta = getattr(raw_state, 'metadata', None)
+    clean_meta = _sanitize_task_metadata(base_meta if isinstance(base_meta, dict) else metadata)
+    clean_headers = _FilteredHeadersView(getattr(request, 'headers', None))
+    return _BackgroundTaskRequest(
+        base_request=request,
+        state=_TaskStateProxy(raw_state, clean_meta),
+        headers=clean_headers,
+    )
+
+
+def _extract_raw_model_text(msg: Any) -> str:
+    if not isinstance(msg, dict):
+        return ''
+    content = msg.get('content')
+    text = ''
+    if isinstance(content, str):
+        text = content
+    elif isinstance(content, list):
+        parts = [
+            item.get('text')
+            for item in content
+            if isinstance(item, dict)
+            and item.get('type') in (None, 'text', 'input_text', 'output_text')
+            and isinstance(item.get('text'), str)
+        ]
+        text = '\n'.join(p for p in parts if p)
+    if not text.strip():
+        output_text = get_output_text(msg.get('output'))
+        if output_text:
+            text = output_text
+    if not text.strip():
+        fallback = get_content_from_message(msg)
+        if isinstance(fallback, str):
+            text = fallback
+    return text
+
+
+def _extract_text_for_background_task(msg: Any) -> str:
+    raw = _extract_raw_model_text(msg)
+    if not raw:
+        return ''
+    return _DETAILS_OR_IMAGE_RE.sub('', raw).strip()
+
+
+def _normalize_generated_title(raw_title: Any) -> Optional[str]:
+    if not isinstance(raw_title, str):
+        return None
+    cleaned = ' '.join(raw_title.split()).strip()
+    while len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'", '`'):
+        cleaned = cleaned[1:-1].strip()
+    if cleaned.startswith('**') and cleaned.endswith('**') and len(cleaned) > 4:
+        cleaned = cleaned[2:-2].strip()
+    if not cleaned or cleaned.lower() == 'new chat':
+        return None
+    if len(cleaned) > 100:
+        cleaned = cleaned[:100].rstrip() + '...'
+    return cleaned
+
+
+def _strip_code_fences(text: str) -> str:
+    stripped = text.strip()
+    if stripped.startswith('```'):
+        stripped = re.sub(r'^```[a-zA-Z0-9_-]*\s*', '', stripped)
+        stripped = re.sub(r'\s*```$', '', stripped)
+    return stripped.strip()
+
+
+def _parse_title_from_text(raw: Any, *, allow_plain_text: bool) -> Optional[str]:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    without_think = _THINK_BLOCK_RE.sub('', raw)
+    without_think = _THINK_OPEN_RE.sub('', without_think)
+    cleaned = _strip_code_fences(without_think)
+    if not cleaned:
+        return None
+
+    json_start = cleaned.find('{')
+    json_end = cleaned.rfind('}')
+    if 0 <= json_start <= json_end:
+        candidate_json = cleaned[json_start : json_end + 1]
+        try:
+            parsed = JSONCodec.loads(candidate_json)
+            if isinstance(parsed, dict) and 'title' in parsed:
+                normalized = _normalize_generated_title(parsed.get('title'))
+                if normalized:
+                    return normalized
+        except Exception:
+            pass
+
+    truncated_match = re.search(r'"title"\s*:\s*"((?:\\.|[^"\\])+)', cleaned)
+    if truncated_match:
+        raw_escaped = truncated_match.group(1).rstrip('\\')
+        try:
+            decoded = json.loads(f'"{raw_escaped}"')
+        except Exception:
+            decoded = raw_escaped
+        normalized = _normalize_generated_title(decoded)
+        if normalized:
+            return normalized
+
+    single_quoted_match = re.search(r"['\"]title['\"]\s*:\s*'([^'\n\r]+)'?", cleaned)
+    if single_quoted_match:
+        normalized = _normalize_generated_title(single_quoted_match.group(1))
+        if normalized:
+            return normalized
+
+    if not allow_plain_text:
+        return None
+
+    plain_stripped = cleaned.strip()
+    if not plain_stripped or plain_stripped.lstrip().startswith(('{', '[', '<')):
+        return None
+    for line in plain_stripped.splitlines():
+        line_candidate = _TITLE_PREFIX_RE.sub('', line.strip())
+        normalized = _normalize_generated_title(line_candidate)
+        if normalized:
+            return normalized
+    return None
+
+
+def _extract_title_from_llm_response(res: Any) -> Optional[str]:
+    if not isinstance(res, dict):
+        return None
+    choices = res.get('choices')
+    if not isinstance(choices, list) or not choices:
+        return None
+    first_choice = choices[0] if isinstance(choices[0], dict) else {}
+    response_message = first_choice.get('message') if isinstance(first_choice.get('message'), dict) else {}
+
+    content_text = _extract_raw_model_text(response_message)
+    if not content_text and isinstance(first_choice.get('text'), str):
+        content_text = first_choice['text']
+    title = _parse_title_from_text(content_text, allow_plain_text=True)
+    if title:
+        return title
+
+    reasoning_text = response_message.get('reasoning_content')
+    return _parse_title_from_text(reasoning_text, allow_plain_text=False)
+
+
+def _build_fallback_title_from_messages(messages: list[dict]) -> str:
+    for role in ('user', 'assistant'):
+        for msg in messages:
+            if not isinstance(msg, dict) or msg.get('role') != role:
+                continue
+            raw_text = _extract_text_for_background_task(msg)
+            if not raw_text:
+                continue
+            if role == 'user':
+                raw_text = replace_skill_mentions_with_labels(raw_text)
+            normalized = _normalize_generated_title(raw_text)
+            if normalized:
+                return normalized
+    return ''
+
+
+async def _get_saved_chat_title(chat_id: str) -> Optional[str]:
+    try:
+        if hasattr(Chats, 'get_chat_title_by_id'):
+            return await Chats.get_chat_title_by_id(chat_id)
+        if hasattr(Chats, 'get_chat_by_id'):
+            chat_obj = await Chats.get_chat_by_id(chat_id)
+            return getattr(chat_obj, 'title', None) if chat_obj is not None else None
+    except Exception as exc:
+        log.debug('Failed to fetch chat title for %s: %s', chat_id, exc)
+    return None
+
+
+async def _run_title_generation_task(
+    *,
+    request: Any,
+    metadata: dict,
+    model_id: str,
+    target_message: dict,
+    messages: list[dict],
+    messages_map: Optional[dict],
+    tasks: dict,
+    user: Any,
+    event_emitter: Any,
+) -> None:
+    chat_id = metadata['chat_id']
+    cas_expected_title = None
+    agent_seed_title = None
+
+    if str(target_message.get('model', '')).startswith('agent:'):
+        fallback_seed = _build_fallback_title_from_messages(messages)
+        seed_title = fallback_seed[:50].strip() if fallback_seed else 'New Chat'
+        updated = await Chats.update_chat_title_by_id(chat_id, seed_title, expected_title='New Chat')
+        if not updated:
+            return
+        await event_emitter({'type': 'chat:title', 'data': seed_title})
+        cas_expected_title = seed_title
+        agent_seed_title = seed_title
+    elif len(messages) > 2:
+        db_title = await _get_saved_chat_title(chat_id)
+        if isinstance(db_title, str):
+            stripped_db_title = db_title.strip()
+            if stripped_db_title and stripped_db_title.lower() not in ('new chat', 'chat'):
+                return
+            cas_expected_title = db_title
+
+    if tasks.get(TASKS.TITLE_GENERATION):
+        res = None
+        try:
+            res = await generate_title(
+                _build_background_task_request(request, metadata),
+                {
+                    'model': model_id,
+                    'messages': messages,
+                    'chat_id': chat_id,
+                },
+                user,
+            )
+        except Exception as exc:
+            log.warning('Title generation failed for chat %s: %s', chat_id, exc)
+
+        title = _extract_title_from_llm_response(res)
+        if not title:
+            title = agent_seed_title or _build_fallback_title_from_messages(messages)
+
+        if title:
+            updated = await Chats.update_chat_title_by_id(
+                chat_id, title, expected_title=cas_expected_title
+            )
+            if updated:
+                await event_emitter({'type': 'chat:title', 'data': title})
+        return
+
+    if len(messages) == 2 and (not messages_map or len(messages_map) <= 2):
+        fallback_title = _build_fallback_title_from_messages(messages)
+        if fallback_title:
+            updated = await Chats.update_chat_title_by_id(chat_id, fallback_title)
+            if updated:
+                await event_emitter({'type': 'chat:title', 'data': fallback_title})
+
+
 async def background_tasks_handler(ctx):
     request = ctx['request']
     form_data = ctx['form_data']
@@ -3972,15 +4344,16 @@ async def background_tasks_handler(ctx):
     ):
         return
 
-    message = None
+    target_message = None
     messages = []
+    messages_map = None
 
     if is_saved_chat_id(metadata.get('chat_id')):
         messages_map = await Chats.get_messages_map_by_chat_id(metadata['chat_id'])
         if not messages_map:
             # Chat was deleted while the response was streaming — skip background tasks
             return
-        message = messages_map.get(metadata['message_id'])
+        target_message = messages_map.get(metadata['message_id'])
 
         message_list = get_message_list(messages_map, metadata['message_id'])
 
@@ -3988,75 +4361,77 @@ async def background_tasks_handler(ctx):
         # as get_message_list creates a new list, it does not affect
         # the original messages outside of this handler
 
-        messages = []
-        for message in message_list:
-            content = message.get('content', '')
-            if isinstance(content, list):
-                content = '\n'.join(
-                    item['text']
-                    for item in content
-                    if isinstance(item, dict) and item.get('type') == 'text' and isinstance(item.get('text'), str)
-                )
-
-            if isinstance(content, str):
-                content = re.sub(
-                    r'<details\b[^<>]*>(?:(?!<details\b).)*?<\/details>|!\[[^\[\]]*\]\([^()]*\)',
-                    '',
-                    content,
-                    flags=re.S | re.I,
-                ).strip()
-
-            messages.append(
-                {
-                    **message,
-                    'role': message.get('role', 'assistant'),  # Safe fallback for missing role
-                    'content': content,
-                }
-            )
+        messages = [
+            {
+                **hist_message,
+                'role': hist_message.get('role', 'assistant'),  # Safe fallback for missing role
+                'content': _extract_text_for_background_task(hist_message),
+            }
+            for hist_message in message_list
+        ]
     else:
         # Local temp chat, get the model and message from the form_data
-        message = get_last_user_message_item(form_data.get('messages', []))
+        target_message = get_last_user_message_item(form_data.get('messages', []))
         messages = form_data.get('messages', [])
-        if message:
-            message = {**message, 'model': form_data.get('model')}
+        if target_message:
+            target_message = {**target_message, 'model': form_data.get('model')}
 
-    if message and 'model' in message:
-        model_id = form_data['model'] if ctx.get('model', {}).get('owned_by') == 'router' else message['model']
+    if target_message and 'model' in target_message:
+        model_id = form_data['model'] if ctx.get('model', {}).get('owned_by') == 'router' else target_message['model']
         if tasks and messages:
+            # Run title generation before follow-ups/tags so follow-up errors, timeouts, or cancellations never block naming.
+            if is_saved_chat_id(metadata.get('chat_id')) and TASKS.TITLE_GENERATION in tasks:
+                try:
+                    await _run_title_generation_task(
+                        request=request,
+                        metadata=metadata,
+                        model_id=model_id,
+                        target_message=target_message,
+                        messages=messages,
+                        messages_map=messages_map,
+                        tasks=tasks,
+                        user=user,
+                        event_emitter=event_emitter,
+                    )
+                except Exception as exc:
+                    log.warning('Background title generation errored for chat %s: %s', metadata.get('chat_id'), exc)
+
             if TASKS.FOLLOW_UP_GENERATION in tasks and tasks[TASKS.FOLLOW_UP_GENERATION]:
-                follow_up_messages = list(messages)
-                assistant_message = ctx.get('assistant_message')
-                if not is_saved_chat_id(metadata.get('chat_id')) and assistant_message:
-                    if follow_up_messages[-1].get('role') == 'assistant' and (
-                        follow_up_messages[-1].get('id') == metadata['message_id']
-                        or get_content_from_message(follow_up_messages[-1])
-                        == get_content_from_message(assistant_message)
-                    ):
-                        follow_up_messages.pop()
-                    follow_up_messages.append({**assistant_message, 'role': 'assistant', 'id': metadata['message_id']})
-
-                res = await generate_follow_ups(
-                    request,
-                    {
-                        'model': model_id,
-                        'messages': follow_up_messages,
-                        'message_id': metadata['message_id'],
-                        'chat_id': metadata['chat_id'],
-                    },
-                    user,
-                )
-
-                if res and isinstance(res, dict):
-                    if len(res.get('choices', [])) == 1:
-                        response_message = res.get('choices', [])[0].get('message', {})
-
-                        follow_ups_string = response_message.get('content') or response_message.get(
-                            'reasoning_content', ''
+                try:
+                    follow_up_messages = list(messages)
+                    assistant_message = ctx.get('assistant_message')
+                    if not is_saved_chat_id(metadata.get('chat_id')) and assistant_message:
+                        if follow_up_messages[-1].get('role') == 'assistant' and (
+                            follow_up_messages[-1].get('id') == metadata['message_id']
+                            or get_content_from_message(follow_up_messages[-1])
+                            == get_content_from_message(assistant_message)
+                        ):
+                            follow_up_messages.pop()
+                        follow_up_messages.append(
+                            {**assistant_message, 'role': 'assistant', 'id': metadata['message_id']}
                         )
-                    else:
-                        follow_ups_string = ''
 
-                    try:
+                    res = await generate_follow_ups(
+                        _build_background_task_request(request, metadata),
+                        {
+                            'model': model_id,
+                            'messages': follow_up_messages,
+                            'message_id': metadata['message_id'],
+                            'chat_id': metadata['chat_id'],
+                        },
+                        user,
+                    )
+
+                    if res and isinstance(res, dict):
+                        if len(res.get('choices', [])) == 1:
+                            response_message = res.get('choices', [])[0].get('message', {})
+
+                            follow_ups_string = _extract_raw_model_text(response_message) or response_message.get(
+                                'reasoning_content', ''
+                            )
+                        else:
+                            follow_ups_string = ''
+
                         follow_ups = parse_follow_ups(follow_ups_string)
                         await event_emitter(
                             {
@@ -4076,33 +4451,14 @@ async def background_tasks_handler(ctx):
                                 },
                                 touch=False,
                             )
-
-                    except Exception as e:
-                        pass
+                except Exception as exc:
+                    log.debug('Follow-up generation skipped/failed for chat %s: %s', metadata.get('chat_id'), exc)
 
             if is_saved_chat_id(metadata.get('chat_id')):  # Only update titles and tags for saved chats
-                if TASKS.TITLE_GENERATION in tasks:
-                    user_message = get_last_user_message(messages)
-                    if user_message and len(user_message) > 100:
-                        user_message = user_message[:100] + '...'
-
-                    title = None
-                    expected_title = None
-                    if str(message['model']).startswith('agent:'):
-                        first_user = next((m for m in messages if m.get('role') == 'user'), {})
-                        title = (
-                            replace_skill_mentions_with_labels(first_user.get('content', '')).strip()[:50] or 'New Chat'
-                        )
-                        updated = await Chats.update_chat_title_by_id(
-                            metadata['chat_id'], title, expected_title='New Chat'
-                        )
-                        if not updated:
-                            return  # The chat was deleted or already renamed.
-                        await event_emitter({'type': 'chat:title', 'data': title})
-                        expected_title = title
-                    if tasks[TASKS.TITLE_GENERATION]:
-                        res = await generate_title(
-                            request,
+                if TASKS.TAGS_GENERATION in tasks and tasks[TASKS.TAGS_GENERATION]:
+                    try:
+                        res = await generate_chat_tags(
+                            _build_background_task_request(request, metadata),
                             {
                                 'model': model_id,
                                 'messages': messages,
@@ -4115,78 +4471,14 @@ async def background_tasks_handler(ctx):
                             if len(res.get('choices', [])) == 1:
                                 response_message = res.get('choices', [])[0].get('message', {})
 
-                                title_string = (
-                                    response_message.get('content')
-                                    or response_message.get(
-                                        'reasoning_content',
-                                    )
-                                    or message.get('content', user_message)
+                                tags_string = _extract_raw_model_text(response_message) or response_message.get(
+                                    'reasoning_content', ''
                                 )
                             else:
-                                title_string = ''
+                                tags_string = ''
 
-                            title_string = title_string[title_string.find('{') : title_string.rfind('}') + 1]
+                            tags_string = tags_string[tags_string.find('{') : tags_string.rfind('}') + 1]
 
-                            try:
-                                title = JSONCodec.loads(title_string).get('title', expected_title or user_message)
-                            except Exception as e:
-                                title = ''
-
-                            if not title:
-                                title = expected_title or replace_skill_mentions_with_labels(
-                                    messages[0].get('content', user_message)
-                                )
-
-                            if expected_title is not None and (not isinstance(title, str) or not title.strip()):
-                                title = expected_title
-                            updated = await Chats.update_chat_title_by_id(
-                                metadata['chat_id'], title, expected_title=expected_title
-                            )
-
-                            if updated:
-                                await event_emitter(
-                                    {
-                                        'type': 'chat:title',
-                                        'data': title,
-                                    }
-                                )
-
-                    if title == None and len(messages) == 2 and (not messages_map or len(messages_map) <= 2):
-                        title = replace_skill_mentions_with_labels(messages[0].get('content', user_message))
-
-                        await Chats.update_chat_title_by_id(metadata['chat_id'], title)
-
-                        await event_emitter(
-                            {
-                                'type': 'chat:title',
-                                'data': title,
-                            }
-                        )
-
-                if TASKS.TAGS_GENERATION in tasks and tasks[TASKS.TAGS_GENERATION]:
-                    res = await generate_chat_tags(
-                        request,
-                        {
-                            'model': model_id,
-                            'messages': messages,
-                            'chat_id': metadata['chat_id'],
-                        },
-                        user,
-                    )
-
-                    if res and isinstance(res, dict):
-                        if len(res.get('choices', [])) == 1:
-                            response_message = res.get('choices', [])[0].get('message', {})
-
-                            tags_string = response_message.get('content') or response_message.get(
-                                'reasoning_content', ''
-                            )
-                        else:
-                            tags_string = ''
-
-                        tags_string = tags_string[tags_string.find('{') : tags_string.rfind('}') + 1]
-
-                        try:
                             tags = JSONCodec.loads(tags_string).get('tags', [])
                             await Chats.update_chat_tags_by_id(metadata['chat_id'], tags)
 
@@ -4196,19 +4488,22 @@ async def background_tasks_handler(ctx):
                                     'data': tags,
                                 }
                             )
-                        except Exception as e:
-                            pass
+                    except Exception as exc:
+                        log.debug('Tag generation skipped/failed for chat %s: %s', metadata.get('chat_id'), exc)
 
         if messages and not is_temporary_chat_id(metadata.get('chat_id')):
-            await review_memory_after_turn(
-                request=request,
-                user=user,
-                model=ctx.get('model'),
-                metadata=metadata,
-                form_data=form_data,
-                assistant_message=ctx.get('assistant_message') or {},
-                messages=messages,
-            )
+            try:
+                await review_memory_after_turn(
+                    request=_build_background_task_request(request, metadata),
+                    user=user,
+                    model=ctx.get('model'),
+                    metadata=_sanitize_task_metadata(metadata),
+                    form_data=form_data,
+                    assistant_message=ctx.get('assistant_message') or {},
+                    messages=messages,
+                )
+            except Exception as exc:
+                log.debug('Memory review skipped/failed for chat %s: %s', metadata.get('chat_id'), exc)
 
 
 async def outlet_filter_handler(ctx):

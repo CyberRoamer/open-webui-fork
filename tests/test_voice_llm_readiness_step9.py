@@ -1962,6 +1962,110 @@ console.log("STD_AUDIOCONTEXT_VAD_OK");
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
         self.assertIn("STD_AUDIOCONTEXT_VAD_OK", proc.stdout)
 
+    def test_p0_bfcache_pagehide_pageshow_and_broadcast_client_id_dedup(self):
+        import importlib.util
+        import shutil
+
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node binary unavailable")
+
+        spec = importlib.util.spec_from_file_location("s9_p0", SCRIPTS_DIR / "build_openwebui_v0135_voice_llm_readiness_patch.py")
+        s9 = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(s9)
+
+        b1_txt = (PATCHES_V0135 / "B1EqPYAs.js").read_text(encoding="utf-8")
+        c2_start = b1_txt.index("/*OWUI_VOICE_REMEDIATION_V3*/class C2")
+        c2_end = b1_txt.index("const I2=()=>{", c2_start)
+        c2_src = b1_txt[c2_start:c2_end]
+
+        for needle in (
+            'new BroadcastChannel("owui_voice_cid")',
+            'window.addEventListener("pageshow",window.__owuiOnVoicePageShow)',
+            'window.addEventListener("pagehide",_onRtPageHide)',
+            'window.addEventListener("pageshow",_onRtPageShow)',
+            'fail(o,code="session_failed"){clearTimeout(this.reconnectTimer)',
+        ):
+            self.assertIn(needle, b1_txt)
+
+        js_test = f"""
+import assert from "node:assert/strict";
+const channels = [];
+class FakeBroadcastChannel {{
+  constructor(name) {{
+    this.name = name;
+    this.onmessage = null;
+    channels.push(this);
+  }}
+  postMessage(data) {{
+    for (const ch of channels) {{
+      if (ch !== this && ch.name === this.name && typeof ch.onmessage === "function") {{
+        ch.onmessage({{ data }});
+      }}
+    }}
+  }}
+}}
+const sess = {{ owui_voice_client_id: "cid-cloned-tab" }};
+globalThis.BroadcastChannel = FakeBroadcastChannel;
+globalThis.sessionStorage = {{
+  getItem: k => sess[k] ?? null,
+  setItem: (k, v) => {{ sess[k] = String(v); }},
+}};
+globalThis.window = globalThis;
+globalThis.document = {{ getElementById: () => null }};
+globalThis.localStorage = {{ token: "tok-bc", getItem: () => null }};
+
+// Simulate an existing older tab holding cid-cloned-tab with an active call
+const olderTab = new FakeBroadcastChannel("owui_voice_cid");
+olderTab.onmessage = ev => {{
+  if (ev?.data?.type === "probe" && ev.data.cid === "cid-cloned-tab") {{
+    olderTab.postMessage({{ type: "ack", cid: "cid-cloned-tab", tid: "tid-older", born: 1, active: true }});
+  }}
+}};
+
+const releaseCalls = [];
+globalThis.fetch = async (url, init) => {{
+  releaseCalls.push({{ url: String(url), keepalive: Boolean(init?.keepalive), body: JSON.parse(init?.body || "{{}}") }});
+  return {{ ok: true, status: 200, async json() {{ return {{ ok: true }}; }} }};
+}};
+
+{s9.VOICE_LLM_HELPER_JS}
+
+// Initial boot reads cloned id thenBroadcastChannel probe immediately rotates sessionStorage away from colliding cid
+const firstRead = window.__owuiGetVoiceClientId();
+assert.equal(firstRead, "cid-cloned-tab");
+const rotated = window.__owuiGetVoiceClientId();
+assert.notEqual(rotated, "cid-cloned-tab");
+assert.ok(rotated.startsWith("cid-"));
+
+// C2.fail releases _preparedVoiceSessionId except on conflict
+Object.defineProperty(globalThis, "navigator", {{ configurable: true, value: {{ mediaDevices: {{}} }} }});
+const Tn = () => "call-x";
+{c2_src}
+const errs = [];
+const br = new C2({{ context: () => ({{ modelId: "m" }}), change: () => {{}}, error: m => errs.push(m) }});
+br.connecting = true;
+br._preparedVoiceSessionId = "rt-fail-rel";
+br.fail("Connection dropped mid-handshake", "session_failed");
+await new Promise(r => setTimeout(r, 10));
+assert.equal(releaseCalls.length, 1);
+assert.equal(releaseCalls[0].body.action, "release");
+assert.equal(releaseCalls[0].body.mode, "realtime");
+assert.equal(releaseCalls[0].body.session_id, "rt-fail-rel");
+assert.equal(releaseCalls[0].keepalive, true);
+
+br.connecting = true;
+br._preparedVoiceSessionId = "rt-conflict-keep";
+br.fail("Busy", "conflict");
+await new Promise(r => setTimeout(r, 10));
+assert.equal(releaseCalls.length, 1, "Conflict failure must not release another tab session");
+
+console.log("P0_BFCACHE_AND_CLIENT_ID_OK");
+"""
+        proc = subprocess.run([node_bin, "--input-type=module", "-e", js_test], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertIn("P0_BFCACHE_AND_CLIENT_ID_OK", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -468,6 +468,7 @@ async def _tts_openai(request, payload, file_path, file_body_path, user):
     api_base_url = await Config.get('audio.tts.openai.api_base_url')
 
     voice_sid = (request.headers.get('x-voice-session-id') or '').strip()
+    voice_cid = (request.headers.get('x-voice-client-id') or '').strip()
     is_voice_hdr = (request.headers.get('x-voice-mode') or '').strip().lower() in ('1', 'true', 'yes')
     if voice_sid:
         payload['voice_session_id'] = voice_sid
@@ -484,6 +485,10 @@ async def _tts_openai(request, payload, file_path, file_body_path, user):
             or f'owui-tts-{uuid.uuid4().hex[:16]}'
         ),
     }
+    if voice_sid:
+        headers['X-Voice-Session-ID'] = voice_sid
+    if voice_cid:
+        headers['X-Voice-Client-ID'] = voice_cid
     if voice_sid or is_voice_hdr:
         headers['X-Voice-Mode'] = 'true'
     if ENABLE_FORWARD_USER_INFO_HEADERS:
@@ -944,6 +949,7 @@ async def _transcribe_openai(request, file_path, filename, languages, file_dir, 
 
         metadata = metadata or {}
         voice_sid = str(metadata.get('voice_session_id') or request.headers.get('x-voice-session-id') or '').strip()
+        voice_cid = str(request.headers.get('x-voice-client-id') or '').strip()
         is_voice_hdr = bool(voice_sid) or (request.headers.get('x-voice-mode') or '').strip().lower() in ('1', 'true', 'yes')
         headers = {
             'Authorization': f'Bearer {api_key}',
@@ -953,6 +959,10 @@ async def _transcribe_openai(request, file_path, filename, languages, file_dir, 
                 or f'owui-stt-{uuid.uuid4().hex[:16]}'
             ),
         }
+        if voice_sid:
+            headers['X-Voice-Session-ID'] = voice_sid
+        if voice_cid:
+            headers['X-Voice-Client-ID'] = voice_cid
         if is_voice_hdr:
             headers['X-Voice-Mode'] = 'true'
 
@@ -2182,6 +2192,7 @@ class VoiceLLMPrepareForm(BaseModel):
     tts_vram: Optional[bool] = None
     stt_vram: Optional[bool] = None
     session_id: Optional[str] = None
+    client_id: Optional[str] = None
     action: Optional[str] = None
     tts_engine: Optional[str] = None
     tts_variant: Optional[str] = None
@@ -2222,6 +2233,7 @@ async def prepare_shared_voice_llm_route(
         tts_vram=form_data.tts_vram if form_data else None,
         stt_vram=form_data.stt_vram if form_data else None,
         session_id=form_data.session_id if form_data else None,
+        client_id=form_data.client_id if form_data else None,
         action=form_data.action if form_data else None,
         tts_engine=form_data.tts_engine if form_data else None,
         tts_variant=form_data.tts_variant if form_data else None,

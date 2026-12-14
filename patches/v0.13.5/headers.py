@@ -233,27 +233,29 @@ async def get_headers_and_cookies(
         custom_headers = await get_custom_headers(config.get('headers'), user, metadata, request=request)
         headers.update(custom_headers)
 
+    task_name = str(metadata.get('task') or '').strip() if isinstance(metadata, dict) else ''
     req_id = None
-    if request is not None:
+    if not task_name and request is not None:
         req_id = request.headers.get('x-request-id') or request.headers.get('x-correlation-id')
     if not req_id and isinstance(metadata, dict):
         req_id = metadata.get('request_id')
     headers['X-Request-ID'] = str(req_id).strip() if req_id else f'owui-{uuid.uuid4().hex[:16]}'
-    if isinstance(metadata, dict) and metadata.get('voice_mode'):
-        headers['X-Voice-Mode'] = 'true'
-        raw_voice_sid = str(metadata.get('voice_session_id') or '').strip()
-        clean_voice_sid = re.sub(r'[^a-zA-Z0-9_-]', '', raw_voice_sid)[:48]
-        if clean_voice_sid:
-            headers['X-Voice-Session-Id'] = clean_voice_sid
-            cur_req_id = str(headers.get('X-Request-ID') or f'owui-{uuid.uuid4().hex[:16]}').strip()
-            if not cur_req_id.startswith(f'{clean_voice_sid}--'):
-                headers['X-Request-ID'] = f'{clean_voice_sid}--{cur_req_id}'[:128]
-    if isinstance(metadata, dict) and metadata.get('task'):
-        headers['X-OpenWebUI-Task'] = str(metadata['task']).strip()
-    if isinstance(metadata, dict) and metadata.get('audio_input_mode'):
-        headers['X-Audio-Input-Mode'] = str(metadata['audio_input_mode']).strip()
-    if isinstance(metadata, dict) and metadata.get('audio_output_mode'):
-        headers['X-Audio-Output-Mode'] = str(metadata['audio_output_mode']).strip()
+    if task_name:
+        headers['X-OpenWebUI-Task'] = task_name
+    else:
+        if isinstance(metadata, dict) and metadata.get('voice_mode'):
+            headers['X-Voice-Mode'] = 'true'
+            raw_voice_sid = str(metadata.get('voice_session_id') or '').strip()
+            clean_voice_sid = re.sub(r'[^a-zA-Z0-9_-]', '', raw_voice_sid)[:48]
+            if clean_voice_sid:
+                headers['X-Voice-Session-Id'] = clean_voice_sid
+                cur_req_id = str(headers.get('X-Request-ID') or f'owui-{uuid.uuid4().hex[:16]}').strip()
+                if not cur_req_id.startswith(f'{clean_voice_sid}--'):
+                    headers['X-Request-ID'] = f'{clean_voice_sid}--{cur_req_id}'[:128]
+        if isinstance(metadata, dict) and metadata.get('audio_input_mode'):
+            headers['X-Audio-Input-Mode'] = str(metadata['audio_input_mode']).strip()
+        if isinstance(metadata, dict) and metadata.get('audio_output_mode'):
+            headers['X-Audio-Output-Mode'] = str(metadata['audio_output_mode']).strip()
 
     return headers, cookies
 

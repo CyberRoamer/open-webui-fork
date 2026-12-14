@@ -765,6 +765,7 @@ async def prepare_shared_voice_llm(
     tts_vram: Optional[bool] = None,
     stt_vram: Optional[bool] = None,
     session_id: Optional[str] = None,
+    client_id: Optional[str] = None,
     action: Optional[str] = None,
     tts_engine: Optional[str] = None,
     tts_variant: Optional[str] = None,
@@ -799,6 +800,8 @@ async def prepare_shared_voice_llm(
         payload['stt_vram'] = bool(stt_vram)
     if session_id and str(session_id).strip():
         payload['session_id'] = str(session_id).strip()
+    if client_id and str(client_id).strip():
+        payload['client_id'] = str(client_id).strip()
     if action and str(action).strip():
         payload['action'] = str(action).strip().lower()
     if tts_engine and str(tts_engine).strip():
@@ -842,6 +845,8 @@ async def ensure_shared_voice_llm_ready(
     voice_model_id: Optional[str] = None,
     tts_vram: Optional[bool] = None,
     stt_vram: Optional[bool] = None,
+    session_id: Optional[str] = None,
+    client_id: Optional[str] = None,
     config: Optional[dict] = None,
     request_id: Optional[str] = None,
     on_state=None,
@@ -864,9 +869,11 @@ async def ensure_shared_voice_llm_ready(
     if st.get('_legacy_gateway'):
         return st
     v_sess = st.get('voice_session') if isinstance(st.get('voice_session'), dict) else None
+    clean_sid = str(session_id or '').strip()
     v_sess_matches = bool(
         v_sess is not None
         and v_sess.get('status') == 'active'
+        and (not clean_sid or not v_sess.get('session_id') or v_sess.get('session_id') == clean_sid)
         and (tts_vram is None or v_sess.get('tts_vram_requested') == tts_vram)
         and (stt_vram is None or v_sess.get('stt_vram_requested') == stt_vram)
     )
@@ -897,6 +904,8 @@ async def ensure_shared_voice_llm_ready(
         voice_model_id=voice_model_id,
         tts_vram=tts_vram,
         stt_vram=stt_vram,
+        session_id=clean_sid or None,
+        client_id=str(client_id or '').strip() or None,
         config=config,
         request_id=request_id,
     )
@@ -1447,6 +1456,8 @@ async def ensure_realtime_model_ready(
     chat_model: Optional[str] = None,
     tts_vram: Optional[bool] = None,
     stt_vram: Optional[bool] = None,
+    session_id: Optional[str] = None,
+    client_id: Optional[str] = None,
 ) -> dict:
     """Resolve, load if necessary, and wait for confirmed Gateway runtime readiness."""
 
@@ -1533,6 +1544,8 @@ async def ensure_realtime_model_ready(
             voice_model_id=status_info.get('voice_model_id'),
             tts_vram=tts_vram,
             stt_vram=stt_vram,
+            session_id=session_id,
+            client_id=client_id,
             config=config,
             request_id=request_id,
             on_state=on_state,
@@ -1593,6 +1606,13 @@ async def realtime_call(ws: WebSocket):
     conn_token = uuid.uuid4().hex
     active_user_id = None
     error_code = 'session_failed'
+    voice_session_id = ''
+    client_id = ''
+    config: dict = {}
+    req_id = ''
+    is_gateway_session = False
+    shared_llm_prepared = False
+    conflict_rejected = False
     try:
         async with asyncio.timeout(10):
             raw = await ws.receive_text()
@@ -1608,12 +1628,44 @@ async def realtime_call(ws: WebSocket):
             raise ValueError('Authentication expired or invalid')
 
         call_id = str(auth.get('call_id') or '').strip()[:128]
+        voice_session_id = str(auth.get('session_id') or ws.headers.get('x-voice-session-id') or auth.get('call_id') or '').strip()[:128]
+        client_id = str(auth.get('client_id') or ws.headers.get('x-voice-client-id') or '').strip()[:128]
         loop_state = _get_loop_state()
         active_calls = loop_state['active_calls']
         existing_call = active_calls.get(user.id)
         if existing_call and not existing_call['task'].done():
             await asyncio.sleep(0.1)
             existing_call = active_calls.get(user.id)
+        if existing_call and not existing_call['task'].done():
+            same_call_owner = bool(
+                (client_id and existing_call.get('client_id') == client_id)
+                or (voice_session_id and existing_call.get('session_id') == voice_session_id)
+            )
+            can_supersede = bool(
+                existing_call.get('phase') in ('preparing', 'connecting')
+                or same_call_owner
+                or auth.get('supersede')
+            )
+            if can_supersede:
+                log.info(
+                    'Superseding in-flight/same-client realtime call: user_id=%s phase=%s old_sid=%s new_sid=%s',
+                    user.id,
+                    existing_call.get('phase'),
+                    existing_call.get('session_id'),
+                    voice_session_id,
+                )
+                existing_call['superseded'] = True
+                old_task = existing_call.get('task')
+                old_ws = existing_call.get('ws')
+                if old_task is not None and not old_task.done():
+                    old_task.cancel()
+                if old_ws is not None:
+                    with contextlib.suppress(Exception):
+                        await old_ws.close(code=1000, reason='superseded')
+                if old_task is not None:
+                    with contextlib.suppress(BaseException):
+                        await asyncio.wait_for(asyncio.shield(old_task), timeout=5.0)
+                existing_call = active_calls.get(user.id)
         if existing_call and not existing_call['task'].done():
             raise RealtimePreparationError(
                 'session_failed',
@@ -1624,6 +1676,9 @@ async def realtime_call(ws: WebSocket):
         active_calls[active_user_id] = {
             'conn_token': conn_token,
             'call_id': call_id,
+            'session_id': voice_session_id,
+            'client_id': client_id,
+            'ws': ws,
             'phase': 'preparing',
             'task': asyncio.current_task(),
         }
@@ -1805,6 +1860,9 @@ async def realtime_call(ws: WebSocket):
             return None
         tts_vram_pref = _opt_bool(auth['tts_vram'] if 'tts_vram' in auth else ws.headers.get('x-tts-vram'))
         stt_vram_pref = _opt_bool(auth['stt_vram'] if 'stt_vram' in auth else ws.headers.get('x-stt-vram'))
+        voice_session_id = str(auth.get('session_id') or ws.headers.get('x-voice-session-id') or auth.get('call_id') or '').strip()
+        if active_user_id in active_calls and active_calls[active_user_id]['conn_token'] == conn_token:
+            active_calls[active_user_id]['session_id'] = voice_session_id
 
         protocol = CallProtocol(
             model_info.meta.voice_avatar.gestures if model_info and model_info.meta.voice_avatar else (),
@@ -1847,6 +1905,7 @@ async def realtime_call(ws: WebSocket):
                 }
             )
 
+        shared_llm_prepared = bool(selected_chat_model and not agent_model and voice_session_id)
         prepared_model = await ensure_realtime_model_ready(
             selector=requested_selector,
             config=config,
@@ -1855,7 +1914,10 @@ async def realtime_call(ws: WebSocket):
             chat_model=selected_chat_model if not agent_model else None,
             tts_vram=tts_vram_pref,
             stt_vram=stt_vram_pref,
+            session_id=voice_session_id or None,
+            client_id=client_id or None,
         )
+        is_gateway_session = prepared_model.get('source') != 'direct_provider'
         voice_model = prepared_model.get('voice_model_id') or requested_selector
         if tts_voice_override:
             voice = tts_voice_override
@@ -1880,10 +1942,17 @@ async def realtime_call(ws: WebSocket):
         async with asyncio.timeout(90):
             async with asyncio.timeout(30):
                 is_gateway = prepared_model.get('source') != 'direct_provider'
+                rt_extra_params = None
+                if is_gateway:
+                    rt_extra_params = {'intent': 'require_ready'}
+                    if voice_session_id:
+                        rt_extra_params['session_id'] = voice_session_id
+                    if client_id:
+                        rt_extra_params['client_id'] = client_id
                 ws_url, headers = await _get_realtime_connection(
                     config,
                     model_override=voice_model,
-                    extra_params={'intent': 'require_ready'} if is_gateway else None,
+                    extra_params=rt_extra_params,
                 )
                 if ENABLE_FORWARD_USER_INFO_HEADERS:
                     headers = include_user_info_headers(headers, user)
@@ -1904,6 +1973,11 @@ async def realtime_call(ws: WebSocket):
                     headers['X-TTS-VRAM'] = 'true' if tts_vram_pref else 'false'
                 if stt_vram_pref is not None:
                     headers['X-STT-VRAM'] = 'true' if stt_vram_pref else 'false'
+                if client_id:
+                    headers['X-Voice-Client-ID'] = client_id
+                if voice_session_id:
+                    headers['X-Voice-Session-ID'] = voice_session_id
+                    headers['X-Voice-Mode'] = 'true'
                 if selected_chat_model and not agent_model:
                     headers['X-Chat-Model'] = selected_chat_model
                 session = await get_session()
@@ -2100,6 +2174,8 @@ async def realtime_call(ws: WebSocket):
         raise
     except RealtimePreparationError as exc:
         error_code = exc.code
+        if getattr(exc, 'status_code', None) == 409:
+            conflict_rejected = True
         log.info('Bridge preparation closed: user_id=%s code=%s', user.id if user else None, exc.code)
         with contextlib.suppress(Exception):
             await ws.send_json({'type': 'bridge.error', 'code': exc.code, 'message': exc.message, 'fatal': True})
@@ -2120,11 +2196,31 @@ async def realtime_call(ws: WebSocket):
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        was_superseded = False
         if active_user_id is not None:
             loop_active = _get_loop_state()['active_calls']
-            if loop_active.get(active_user_id, {}).get('conn_token') == conn_token:
+            active_entry = loop_active.get(active_user_id)
+            if active_entry and active_entry.get('conn_token') == conn_token:
+                was_superseded = bool(active_entry.get('superseded'))
                 loop_active.pop(active_user_id, None)
         if upstream is not None:
             await upstream.close()
+        if (
+            shared_llm_prepared
+            and is_gateway_session
+            and not was_superseded
+            and not conflict_rejected
+            and voice_session_id
+        ):
+            with contextlib.suppress(Exception):
+                async with asyncio.timeout(5.0):
+                    await prepare_shared_voice_llm(
+                        mode='realtime',
+                        action='release',
+                        session_id=voice_session_id,
+                        client_id=client_id or None,
+                        config=config or None,
+                        request_id=req_id or None,
+                    )
         with contextlib.suppress(Exception):
             await ws.close()

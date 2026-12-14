@@ -661,6 +661,80 @@ class TestOpenWebUILiveModeIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(m.get("type") == "bridge.ready" for m in ws2.sent))
         self.assertTrue(upstream_sockets[1].closed)
 
+    async def test_p0_realtime_call_passes_session_query_and_releases_on_upstream_connect_failure(self):
+        captured_ws_urls: list[str] = []
+        captured_ws_headers: list[dict] = []
+        captured_posts: list[tuple[str, dict]] = []
+
+        def _get(url, **kw):
+            return _FakeHttpResponse(
+                200,
+                self._sample_catalog_payload(rt_ready=True, lc_state="READY"),
+            )
+
+        def _post(url, json=None, **kw):
+            captured_posts.append((url, dict(json or {})))
+            if "/audio/voice/prepare" in url:
+                return _FakeHttpResponse(200, {"ready": True, "status": "ready"})
+            return _FakeHttpResponse(200, {"ready": True})
+
+        async def _ws_fail(url, headers=None, **kw):
+            captured_ws_urls.append(url)
+            captured_ws_headers.append(dict(headers or {}))
+            raise TimeoutError("upstream ws connect timed out")
+
+        fake_session = MagicMock()
+        fake_session.get = _get
+        fake_session.post = _post
+        fake_session.ws_connect = AsyncMock(side_effect=_ws_fail)
+        self.session_box["current"] = fake_session
+
+        class _FakeClientConn:
+            def __init__(self, auth_payload: dict):
+                self.headers = {}
+                self.app = types.SimpleNamespace(state=types.SimpleNamespace(redis=None, MODELS={"gpt-4": {"id": "gpt-4"}}))
+                self.state = types.SimpleNamespace()
+                self.sent: list[dict] = []
+                self._auth = json.dumps(auth_payload)
+                self._sent = False
+
+            async def accept(self):
+                pass
+
+            async def send_json(self, data: dict):
+                self.sent.append(data)
+
+            async def receive_text(self):
+                if not self._sent:
+                    self._sent = True
+                    return self._auth
+                raise RuntimeError("eof")
+
+            async def close(self):
+                pass
+
+        ws = _FakeClientConn({
+            "type": "auth",
+            "token": "t",
+            "call_id": "c-fail-1",
+            "session_id": "rt-p0-sess-9",
+            "client_id": "cid-p0-tab-9",
+            "model_id": "gpt-4",
+            "voice_model_id": "realtime-voice",
+        })
+        await self.rt_mod.realtime_call(ws)
+
+        self.assertEqual(len(captured_ws_urls), 1)
+        self.assertIn("session_id=rt-p0-sess-9", captured_ws_urls[0])
+        self.assertIn("client_id=cid-p0-tab-9", captured_ws_urls[0])
+        self.assertEqual(captured_ws_headers[0].get("X-Voice-Session-ID"), "rt-p0-sess-9")
+        self.assertEqual(captured_ws_headers[0].get("X-Voice-Client-ID"), "cid-p0-tab-9")
+
+        release_posts = [p for u, p in captured_posts if "/audio/voice/prepare" in u and p.get("action") == "release"]
+        self.assertGreaterEqual(len(release_posts), 1)
+        self.assertEqual(release_posts[-1].get("session_id"), "rt-p0-sess-9")
+        self.assertEqual(release_posts[-1].get("client_id"), "cid-p0-tab-9")
+
     def test_js_live_mode_helpers_and_real_c2_state_machine_via_node(self):
         node_bin = shutil.which("node") or "/home/abc/.local/bin/node"
         if not Path(node_bin).is_file():
