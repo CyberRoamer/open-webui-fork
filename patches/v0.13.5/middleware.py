@@ -2445,16 +2445,28 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             form_data['modalities'] = ['text', 'audio']
             out_audio_obj = dict(form_data.get('audio')) if isinstance(form_data.get('audio'), dict) else {}
             if isinstance(native_audio_out_cfg, dict):
-                raw_fmt = str(native_audio_out_cfg.get('format') or out_audio_obj.get('format') or 'wav').strip().lower()
+                raw_fmt = str(native_audio_out_cfg.get('format') or out_audio_obj.get('format') or '').strip().lower()
                 if raw_fmt in {'wav', 'mp3', 'opus', 'flac', 'aac', 'pcm', 'pcm16'}:
                     out_audio_obj['format'] = raw_fmt
-                else:
+                elif 'format' not in out_audio_obj:
                     out_audio_obj['format'] = 'wav'
-                if native_audio_out_cfg.get('voice') and not out_audio_obj.get('voice'):
-                    out_audio_obj['voice'] = str(native_audio_out_cfg['voice']).strip()
+                raw_voice = str(native_audio_out_cfg.get('voice') or '').strip()
+                if raw_voice and raw_voice.lower() != 'auto' and not out_audio_obj.get('voice'):
+                    out_audio_obj['voice'] = raw_voice
+                raw_lang = str(native_audio_out_cfg.get('language') or '').strip().lower()
+                if raw_lang and raw_lang not in {'auto', 'detect', 'automatic'} and not out_audio_obj.get('language'):
+                    out_audio_obj['language'] = raw_lang
+                raw_params = native_audio_out_cfg.get('params')
+                if isinstance(raw_params, dict):
+                    for p_key in ('tts_temperature', 'length_penalty'):
+                        p_val = raw_params.get(p_key)
+                        if p_val is not None and not isinstance(p_val, bool) and p_key not in form_data:
+                            try:
+                                form_data[p_key] = float(p_val)
+                            except (TypeError, ValueError):
+                                pass
             else:
                 out_audio_obj.setdefault('format', 'wav')
-            out_audio_obj.setdefault('voice', 'alloy')
             form_data['audio'] = out_audio_obj
             metadata['audio_output_mode'] = 'raw_audio'
 

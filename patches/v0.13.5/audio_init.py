@@ -1841,16 +1841,10 @@ _OPENAI_DEFAULT_VOICES = {
 }
 
 
-async def get_available_voices(request) -> dict:
-    """Return ``{voice_id: voice_name}`` for the configured TTS engine."""
+async def get_available_voice_records(request) -> list[dict]:
+    """Return normalized voice dictionaries preserving Gateway language/engine metadata when available."""
     engine = await Config.get('audio.tts.engine')
     _timeout = aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST)
-
-    if engine == 'openai-realtime':
-        return {
-            voice: voice
-            for voice in ('alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse', 'marin', 'cedar')
-        }
 
     if engine == 'openai':
         base_url = await Config.get('audio.tts.openai.api_base_url')
@@ -1864,11 +1858,49 @@ async def get_available_voices(request) -> dict:
                 ) as resp:
                     resp.raise_for_status()
                     data = await resp.json()
-                    return {v['id']: v['name'] for v in data.get('voices', [])}
+                    records: list[dict] = []
+                    for v in data.get('voices', []):
+                        if not isinstance(v, dict) or not v.get('id'):
+                            continue
+                        rec = {'id': v['id'], 'name': v.get('name', v['id'])}
+                        for opt_key in (
+                            'engine',
+                            'language',
+                            'reference_language',
+                            'supported_languages',
+                            'multilingual',
+                            'locale',
+                            'gender',
+                            'quality',
+                            'is_default_for_language',
+                            'available',
+                            'target_voice',
+                        ):
+                            if opt_key in v and v[opt_key] is not None:
+                                rec[opt_key] = v[opt_key]
+                        records.append(rec)
+                    return records
             except Exception as e:
                 log.error(f'Error fetching voices from custom endpoint: {e}')
-                return dict(_OPENAI_DEFAULT_VOICES)
-        return dict(_OPENAI_DEFAULT_VOICES)
+                return [{'id': k, 'name': v} for k, v in _OPENAI_DEFAULT_VOICES.items()]
+        return [{'id': k, 'name': v} for k, v in _OPENAI_DEFAULT_VOICES.items()]
+
+    return [{'id': k, 'name': v} for k, v in (await get_available_voices(request)).items()]
+
+
+async def get_available_voices(request) -> dict:
+    """Return ``{voice_id: voice_name}`` for the configured TTS engine."""
+    engine = await Config.get('audio.tts.engine')
+    _timeout = aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST)
+
+    if engine == 'openai-realtime':
+        return {
+            voice: voice
+            for voice in ('alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse', 'marin', 'cedar')
+        }
+
+    if engine == 'openai':
+        return {v['id']: v['name'] for v in (await get_available_voice_records(request)) if v.get('id')}
 
     if engine == 'elevenlabs':
         try:
@@ -1939,7 +1971,7 @@ async def get_available_voices(request) -> dict:
 
 @router.get('/voices')
 async def get_voices(request: Request, user=Depends(get_verified_user)):
-    return {'voices': [{'id': k, 'name': v} for k, v in (await get_available_voices(request)).items()]}
+    return {'voices': await get_available_voice_records(request)}
 
 
 def _is_gateway_caps_url(url: str) -> bool:

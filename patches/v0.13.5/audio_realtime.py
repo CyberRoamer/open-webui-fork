@@ -173,11 +173,14 @@ RECOVERABLE_PROVIDER_ERROR_CODES = {
 class CallProtocol:
     """Connection-local IDs and the client command allowlist; never forwards arbitrary session settings."""
 
-    def __init__(self, gestures=(), enable_ask_user=False, transcription_model=None):
+    def __init__(self, gestures=(), enable_ask_user=False, transcription_model=None, audio_output_mode=None):
         self.gesture_names = {gesture.name for gesture in gestures}
         self.animation_tools = avatar_animation_tools(gestures) if gestures else []
         self.enable_ask_user = bool(enable_ask_user)
         self.transcription_model = transcription_model or 'whisper-1'
+        self.audio_output_mode = (
+            audio_output_mode if audio_output_mode in {'raw_audio', 'tts_pipeline'} else None
+        )
         self.animation_calls = {}
         self.animation_seen = set()
         self.animation_responses = set()
@@ -421,13 +424,40 @@ class CallProtocol:
                         out_cfg['pitch'] = round(pt_val, 3)
             if kind == 'bridge.tts_language' or 'language' in event:
                 out_cfg['language'] = _norm_lang_code(event.get('language'), 'Invalid TTS language code')
-            if 'enforce' in event:
+            if 'enforce' in event and self.audio_output_mode != 'raw_audio':
                 out_cfg['enforce'] = bool(event.get('enforce')) and out_cfg.get('language') != 'auto'
+            if self.audio_output_mode == 'raw_audio':
+                for ext_k in ('preset', 'engine', 'speed', 'pitch', 'enforce'):
+                    out_cfg.pop(ext_k, None)
             if not out_cfg:
                 return []
             return {
                 'type': 'session.update',
                 'session': {'audio': {'output': out_cfg}},
+            }
+        if kind == 'bridge.native_audio_config' and set(event) <= {'type', 'voice', 'native_voice', 'language', 'format'}:
+            nat_out_cfg = {}
+            raw_v_key = 'native_voice' if 'native_voice' in event else ('voice' if 'voice' in event else None)
+            if raw_v_key is not None:
+                v_raw = event.get(raw_v_key)
+                v_val = str(v_raw or '').strip() if v_raw is not None else ''
+                if not v_val or v_val.lower() in {'auto', 'default'}:
+                    nat_out_cfg['voice'] = 'default'
+                elif _TTS_VOICE_RE.fullmatch(v_val):
+                    nat_out_cfg['voice'] = v_val
+                else:
+                    raise ValueError('Invalid native audio voice')
+            if 'language' in event:
+                nat_out_cfg['language'] = _norm_lang_code(event.get('language'), 'Invalid native audio language code')
+            if 'format' in event:
+                fmt_val = str(event.get('format') or '').strip().lower()
+                if fmt_val in {'wav', 'mp3', 'opus', 'flac', 'aac', 'pcm', 'pcm16'}:
+                    nat_out_cfg['format'] = fmt_val
+            if not nat_out_cfg:
+                return []
+            return {
+                'type': 'session.update',
+                'session': {'audio': {'output': nat_out_cfg}},
             }
         if kind == 'bridge.audio_input_mode' and set(event) <= {'type', 'mode'}:
             raw_mode = str(event.get('mode') or '').strip().lower()
@@ -441,6 +471,7 @@ class CallProtocol:
             raw_mode = str(event.get('mode') or '').strip().lower()
             if raw_mode not in {'raw_audio', 'tts_pipeline'}:
                 raise ValueError('Invalid audio output mode')
+            self.audio_output_mode = raw_mode
             return {
                 'type': 'session.update',
                 'session': {'audio': {'output': {'mode': raw_mode}}},
@@ -1847,6 +1878,25 @@ async def realtime_call(ws: WebSocket):
         audio_output_mode = (
             raw_audio_out_mode if raw_audio_out_mode in {'raw_audio', 'tts_pipeline'} else None
         )
+        raw_native_voice = auth.get('native_voice')
+        native_voice_provided = 'native_voice' in auth and raw_native_voice is not None
+        native_voice_override = None
+        if native_voice_provided:
+            if not isinstance(raw_native_voice, str) or any(ch in raw_native_voice for ch in ('\r', '\n', '\x00')):
+                raise ValueError('Invalid native audio voice')
+            clean_native_voice = raw_native_voice.strip()
+            if clean_native_voice and clean_native_voice.lower() not in {'auto', 'default'}:
+                if not _TTS_VOICE_RE.fullmatch(clean_native_voice):
+                    raise ValueError('Invalid native audio voice')
+                native_voice_override = clean_native_voice
+        raw_native_lang = str(auth.get('native_language') or '').strip().lower()
+        native_language_provided = 'native_language' in auth and auth.get('native_language') is not None
+        if not raw_native_lang or raw_native_lang in {'auto', 'detect', 'automatic'}:
+            native_language = 'auto'
+        elif _STT_LANG_RE.fullmatch(raw_native_lang):
+            native_language = raw_native_lang
+        else:
+            raise ValueError('Invalid native audio language code')
         def _opt_bool(v: Any) -> Optional[bool]:
             if v is None:
                 return None
@@ -1868,6 +1918,7 @@ async def realtime_call(ws: WebSocket):
             model_info.meta.voice_avatar.gestures if model_info and model_info.meta.voice_avatar else (),
             enable_ask_user=ask_user_enabled,
             transcription_model=stt_model or config.get('audio.realtime.transcription_model'),
+            audio_output_mode=audio_output_mode,
         )
         raw_voice_model = auth.get('voice_model_id')
         requested_voice_model = None
@@ -1918,8 +1969,18 @@ async def realtime_call(ws: WebSocket):
             client_id=client_id or None,
         )
         is_gateway_session = prepared_model.get('source') != 'direct_provider'
+        is_native_out_session = bool(is_gateway_session and audio_output_mode == 'raw_audio')
         voice_model = prepared_model.get('voice_model_id') or requested_selector
-        if tts_voice_override:
+        if is_native_out_session:
+            if native_voice_override:
+                voice = native_voice_override
+            elif native_voice_provided:
+                voice = 'default'
+            elif tts_voice_override:
+                voice = tts_voice_override
+            else:
+                voice = 'default'
+        elif tts_voice_override:
             voice = tts_voice_override
         elif tts_voice_auto and (tts_preset or tts_engine or not override.voice):
             voice = 'default'
@@ -2053,18 +2114,27 @@ async def realtime_call(ws: WebSocket):
                         **({'stt_vram': stt_vram_pref} if stt_vram_pref is not None else {}),
                         **(config.get('audio.realtime.input_params') or {}),
                     },
-                    'output': {
-                        'format': {'type': 'audio/pcm', 'rate': 24000},
-                        'voice': voice,
-                        'language': tts_language,
-                        'enforce': tts_enforce,
-                        **({'mode': audio_output_mode} if audio_output_mode else {}),
-                        **({'tts_vram': tts_vram_pref} if tts_vram_pref is not None else {}),
-                        **({'preset': tts_preset} if tts_preset else {}),
-                        **({'engine': tts_engine} if tts_engine else {}),
-                        **({'speed': tts_speed_val} if tts_speed_val is not None else {}),
-                        **({'pitch': tts_pitch_val} if tts_pitch_val is not None else {}),
-                    },
+                    'output': (
+                        {
+                            'format': {'type': 'audio/pcm', 'rate': 24000},
+                            'voice': voice,
+                            'language': native_language if native_language_provided else tts_language,
+                            'mode': 'raw_audio',
+                        }
+                        if is_native_out_session
+                        else {
+                            'format': {'type': 'audio/pcm', 'rate': 24000},
+                            'voice': voice,
+                            'language': tts_language,
+                            'enforce': tts_enforce,
+                            **({'mode': audio_output_mode} if audio_output_mode else {}),
+                            **({'tts_vram': tts_vram_pref} if tts_vram_pref is not None else {}),
+                            **({'preset': tts_preset} if tts_preset else {}),
+                            **({'engine': tts_engine} if tts_engine else {}),
+                            **({'speed': tts_speed_val} if tts_speed_val is not None else {}),
+                            **({'pitch': tts_pitch_val} if tts_pitch_val is not None else {}),
+                        }
+                    ),
                 },
                 'tools': session_tools,
                 'tool_choice': 'auto' if session_tools else 'none',
