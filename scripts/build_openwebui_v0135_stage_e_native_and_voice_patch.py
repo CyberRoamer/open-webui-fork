@@ -285,6 +285,11 @@ STAGE_E_HELPER_JS = (
     + "if(typeof window.addEventListener==='function'){"
     + "window.addEventListener('owui:native-audio-cfg-change',()=>window.__owuiSyncChatNativeAudioOutToggle?.(_curChatModelsStageE));"
     + "window.addEventListener('owui:audio-caps-loaded',()=>window.__owuiSyncChatNativeAudioOutToggle?.(_curChatModelsStageE))}"
+    + "window.__owuiActiveStdVoiceModel=window.__owuiActiveStdVoiceModel||'';"
+    + "window.__owuiGetActiveStdVoiceModelId=()=>window.__owuiActiveStdVoiceModel||'';"
+    + "window.__owuiSetActiveStdVoiceModelId=mid=>{window.__owuiActiveStdVoiceModel=String(mid||'').trim();return window.__owuiActiveStdVoiceModel};"
+    + "window.__owuiFindEligibleVoiceModel=(sn,mid)=>{const want=String(mid||'').trim();if(!want)return'';const snap=sn||window.__owuiVoiceLlmSnap;const ls=Array.isArray(snap?.eligible_models)?snap.eligible_models:[];const wl=want.toLowerCase();const m0=ls.find(x=>String(x?.id||'')===want)||ls.find(x=>String(x?.id||'').toLowerCase()===wl)||ls.find(x=>String(x?.name||'').toLowerCase()===wl||String(x?.display_name||'').toLowerCase()===wl)||ls.find(x=>{const xl=String(x?.id||'').toLowerCase();return xl.endsWith('.'+wl)||xl.endsWith('/'+wl)});return m0?String(m0.id||'').trim():''};"
+    + "window.__owuiEmitVoiceSelectLlm=mid=>{const next=String(mid||'').trim();if(!next)return'';try{if(typeof window.dispatchEvent==='function'&&typeof CustomEvent==='function')window.dispatchEvent(new CustomEvent('owui:voice-select-llm',{detail:{modelId:next}}))}catch{}return next};"
     + "})();"
 )
 
@@ -520,6 +525,183 @@ def apply_stage_e_native_and_voice_patch(content: str) -> str:
         'capabilities:["ask_user"],ask_user:!0'
     )
     content = _replace_once(content, old_c2_auth, new_c2_auth, "C2 auth frame native-audio vs external-tts isolation")
+
+    # 8. Standard Voice model pinning: mirror active Standard Voice LLM on window, clear on Stop/release/unmount,
+    # pass modelId directly from CallOverlay (G4) zt() -> co() -> cs() -> Cd() -> Bm([_.id]), and skip folder tab hijack.
+    content = _replace_once(
+        content,
+        'if(s===window.__owuiActiveStdVoiceSid)window.__owuiActiveStdVoiceSid="";',
+        'if(s===window.__owuiActiveStdVoiceSid){window.__owuiActiveStdVoiceSid="";window.__owuiActiveStdVoiceModel=""}else if(String(mode||"").trim().toLowerCase()==="standard"&&(!sid||!window.__owuiActiveStdVoiceSid)){window.__owuiActiveStdVoiceModel=""}',
+        "__owuiReleaseVoiceSession clears __owuiActiveStdVoiceModel",
+    )
+
+    content = _replace_once(
+        content,
+        'window.__owuiReleaseVoiceSession?.(window.__owuiGetActiveStdVoiceSessionId?.(),"standard");r(_llmStatusText,"");return}',
+        'window.__owuiSetActiveStdVoiceModelId?.("");window.__owuiReleaseVoiceSession?.(window.__owuiGetActiveStdVoiceSessionId?.(),"standard");r(_llmStatusText,"");return}',
+        "G4 Stop clears __owuiActiveStdVoiceModelId",
+    )
+
+    content = _replace_once(
+        content,
+        'let _stdSid="";if(!isLeg&&selTgt){_stdSid=`std-${Date.now().toString(36)}_${Math.random().toString(36).slice(2,8)}`;window.__owuiSetActiveStdVoiceSessionId?.(_stdSid);',
+        'let _stdSid="";if(!isLeg&&selTgt){_stdSid=`std-${Date.now().toString(36)}_${Math.random().toString(36).slice(2,8)}`;window.__owuiSetActiveStdVoiceSessionId?.(_stdSid);window.__owuiSetActiveStdVoiceModelId?.(selTgt);',
+        "G4 _toggleStdVoice tracks selTgt",
+    )
+
+    content = _replace_once(
+        content,
+        'catch(lErr){if(lErr?.status!==409)window.__owuiReleaseVoiceSession?.(_stdSid,"standard");else if(window.__owuiGetActiveStdVoiceSessionId?.()===_stdSid)window.__owuiSetActiveStdVoiceSessionId?.("");if(myEp!==_llmEpBox.v||!d()||e(xe)){await _abortStartCleanup();return}r(_llmLoading,!1);const msg=String(lErr?.message||lErr||"Model failed to load");r(_llmErr,msg);r(_llmStatusText,msg);await _abortStartCleanup();Nt.error(msg);return}}if(actId){r(_llmSel,actId);window.dispatchEvent(new CustomEvent("owui:voice-select-llm",{detail:{modelId:actId}}))}',
+        'catch(lErr){window.__owuiSetActiveStdVoiceModelId?.("");if(lErr?.status!==409)window.__owuiReleaseVoiceSession?.(_stdSid,"standard");else if(window.__owuiGetActiveStdVoiceSessionId?.()===_stdSid)window.__owuiSetActiveStdVoiceSessionId?.("");if(myEp!==_llmEpBox.v||!d()||e(xe)){await _abortStartCleanup();return}r(_llmLoading,!1);const msg=String(lErr?.message||lErr||"Model failed to load");r(_llmErr,msg);r(_llmStatusText,msg);await _abortStartCleanup();Nt.error(msg);return}}if(actId){r(_llmSel,actId);window.__owuiSetActiveStdVoiceModelId?.(actId);window.dispatchEvent(new CustomEvent("owui:voice-select-llm",{detail:{modelId:actId}}))}',
+        "G4 _toggleStdVoice pins actId & clears on lErr",
+    )
+
+    content = _replace_once(
+        content,
+        'if(!q){r(_voiceRunning,!1);window.__owuiApplyVoiceLockDom?.(!1);window.__owuiReleaseVoiceSession?.(_stdSid,"standard");await _abortStartCleanup()}}catch(err){if(err?.status!==409)window.__owuiReleaseVoiceSession?.(window.__owuiGetActiveStdVoiceSessionId?.(),"standard");else window.__owuiSetActiveStdVoiceSessionId?.("");',
+        'if(!q){window.__owuiSetActiveStdVoiceModelId?.("");r(_voiceRunning,!1);window.__owuiApplyVoiceLockDom?.(!1);window.__owuiReleaseVoiceSession?.(_stdSid,"standard");await _abortStartCleanup()}}catch(err){window.__owuiSetActiveStdVoiceModelId?.("");if(err?.status!==409)window.__owuiReleaseVoiceSession?.(window.__owuiGetActiveStdVoiceSessionId?.(),"standard");else window.__owuiSetActiveStdVoiceSessionId?.("");',
+        "G4 _toggleStdVoice cleanup clears __owuiActiveStdVoiceModelId",
+    )
+
+    content = _replace_once(
+        content,
+        '_sttMod=_effSttModel(),_actLlm=e(_activeLlm)||e(_llmSel)||W(),_scMode=',
+        '_sttMod=_effSttModel(),_actLlm=e(_activeLlm)||e(_llmSel)||window.__owuiGetActiveStdVoiceModelId?.()||W(),_scMode=',
+        "G4 zt _actLlm includes __owuiGetActiveStdVoiceModelId fallback",
+    )
+
+    content = _replace_once(
+        content,
+        'const pt=await U()("\\u{1F399}\\uFE0F Voice message",{_raw:!0});',
+        'if(_actLlm){window.__owuiSetActiveStdVoiceModelId?.(_actLlm);window.__owuiEmitVoiceSelectLlm?.(_actLlm)}const pt=await U()("\\u{1F399}\\uFE0F Voice message",{_raw:!0,...(_actLlm?{modelId:_actLlm}:{})});',
+        "G4 zt native raw audio submit forwards modelId",
+    )
+
+    content = _replace_once(
+        content,
+        'const pt=await U()(window.__owuiFormatCoachPrompt?window.__owuiFormatCoachPrompt(Qe):Qe.text,{_raw:!0});',
+        'if(_actLlm){window.__owuiSetActiveStdVoiceModelId?.(_actLlm);window.__owuiEmitVoiceSelectLlm?.(_actLlm)}const pt=await U()(window.__owuiFormatCoachPrompt?window.__owuiFormatCoachPrompt(Qe):Qe.text,{_raw:!0,...(_actLlm?{modelId:_actLlm}:{})});',
+        "G4 zt transcribed submit forwards modelId",
+    )
+
+    content = _replace_once(
+        content,
+        'window.__owuiReleaseVoiceSession?.(window.__owuiGetActiveStdVoiceSessionId?.(),"standard",!0);window.__owuiApplyVoiceLockDom?.(!1);window.__cleanupSpeechCoachUI?.();',
+        'window.__owuiSetActiveStdVoiceModelId?.("");window.__owuiReleaseVoiceSession?.(window.__owuiGetActiveStdVoiceSessionId?.(),"standard",!0);window.__owuiApplyVoiceLockDom?.(!1);window.__cleanupSpeechCoachUI?.();',
+        "G4 unmount clears __owuiActiveStdVoiceModelId",
+    )
+
+    content = _replace_once(
+        content,
+        'const elList=Array.isArray(st0?.eligible_models)?st0.eligible_models:[];if(actId){r(_llmSel,actId);window.dispatchEvent(new CustomEvent("owui:voice-select-llm",{detail:{modelId:actId}}));r(_llmStatusText,"")}else{const curChat=String(W()||"").trim();const mChat=curChat&&elList.find(m0=>String(m0.id||"").toLowerCase()===curChat.toLowerCase());r(_llmSel,mChat?mChat.id:"");r(_llmStatusText,st0?.progress?.message||"Select a model and click Start")}',
+        'const chatSel=window.__owuiFindEligibleVoiceModel?.(st0,W())||"";if(chatSel){r(_llmSel,chatSel);const _sameAct=Boolean(actId&&chatSel.toLowerCase()===actId.toLowerCase());r(_llmStatusText,_sameAct?"":(actId?`Selected ${chatSel} — click Start to switch & start`:(st0?.progress?.message||"Click Start to load selected model")))}else if(actId){r(_llmSel,actId);window.__owuiEmitVoiceSelectLlm?.(actId);r(_llmStatusText,"")}else{r(_llmSel,"");r(_llmStatusText,st0?.progress?.message||"Select a model and click Start")}',
+        "G4 _initStdVoice prefers linked Chat selector then falls back to active model",
+    )
+
+    content = _replace_once(
+        content,
+        '_llmSelEl&&S("change",_llmSelEl,()=>{if(e(_voiceRunning)||e(_llmLoading)||e(_llmChecking))return;const next=String(_llmSelEl.value||"").trim();r(_llmSel,next);r(_llmErr,"");_syncG4Ui(window.__owuiVoiceLlmSnap)});',
+        '_llmSelEl&&S("change",_llmSelEl,()=>{if(e(_voiceRunning)||e(_llmLoading)||e(_llmChecking))return;const next=String(_llmSelEl.value||"").trim();r(_llmSel,next);r(_llmErr,"");const _curAct=String(e(_activeLlm)||"").trim();r(_llmStatusText,next?((!_curAct||next.toLowerCase()===_curAct.toLowerCase())?"":`Selected ${next} — click Start to switch & start`):"Select a model and click Start");_syncG4Ui(window.__owuiVoiceLlmSnap);next&&window.__owuiEmitVoiceSelectLlm?.(next)});',
+        "G4 _llmSelEl change immediately syncs Chat model selector",
+    )
+
+    content = _replace_once(
+        content,
+        'J(()=>(a(),h(W())),()=>{r(k,(a()??[]).find(vt=>vt.id===W())?.info?.meta?.voice_avatar)}),',
+        'J(()=>(a(),h(W())),()=>{r(k,(a()??[]).find(vt=>vt.id===W())?.info?.meta?.voice_avatar);if(!e(_voiceRunning)&&!e(_llmLoading)&&!e(_llmChecking)){const _cElig=window.__owuiFindEligibleVoiceModel?.(window.__owuiVoiceLlmSnap,W())||"";if(_cElig&&_cElig!==e(_llmSel)){r(_llmSel,_cElig);r(_llmErr,"");const _curAct=String(e(_activeLlm)||"").trim();r(_llmStatusText,(!_curAct||_cElig.toLowerCase()===_curAct.toLowerCase())?"":`Selected ${_cElig} — click Start to switch & start`)}}}),',
+        "G4 watches Chat W() modelId changes while idle",
+    )
+
+    content = _replace_once(
+        content,
+        'const elList=Array.isArray(st0?.eligible_models)?st0.eligible_models:[];if(actId){br.selectedLlmId=actId;window.dispatchEvent(new CustomEvent("owui:voice-select-llm",{detail:{modelId:actId}}))}else{const curChat=String(F()||"").trim();const mChat=curChat&&elList.find(m0=>String(m0.id||"").toLowerCase()===curChat.toLowerCase());br.selectedLlmId=mChat?mChat.id:""}',
+        'const chatSel=window.__owuiFindEligibleVoiceModel?.(st0,F())||"";if(chatSel){br.selectedLlmId=chatSel}else if(actId){br.selectedLlmId=actId;window.__owuiEmitVoiceSelectLlm?.(actId)}else{br.selectedLlmId=""}',
+        "a3 _initRt prefers linked Chat selector then falls back to active model",
+    )
+
+    content = _replace_once(
+        content,
+        '_rtLlmSelEl&&S("change",_rtLlmSelEl,()=>{const br=C();if(!br||br.connected||br.connecting||br.reconnecting||br.llmBusy||br.llmChecking)return;br.selectedLlmId=String(_rtLlmSelEl.value||"").trim();br.llmErr="";_rtPrevLlmSig="";_applyRtLlmDom(window.__owuiVoiceLlmSnap);br.options.change()});',
+        '_rtLlmSelEl&&S("change",_rtLlmSelEl,()=>{const br=C();if(!br||br.connected||br.connecting||br.reconnecting||br.llmBusy||br.llmChecking)return;const next=String(_rtLlmSelEl.value||"").trim();br.selectedLlmId=next;br.llmErr="";_rtPrevLlmSig="";_applyRtLlmDom(window.__owuiVoiceLlmSnap);br.options.change();next&&window.__owuiEmitVoiceSelectLlm?.(next)});',
+        "t3 _rtLlmSelEl change immediately syncs Chat model selector",
+    )
+
+    content = _replace_once(
+        content,
+        '++_rtLlmEp}}),Dr(),dr();',
+        '++_rtLlmEp}}),J(()=>(h(F())),()=>{const br=E();if(!br||br.connected||br.connecting||br.reconnecting||br.llmBusy||br.llmChecking)return;const _cElig=window.__owuiFindEligibleVoiceModel?.(window.__owuiVoiceLlmSnap,F())||"";if(_cElig&&_cElig!==br.selectedLlmId){br.selectedLlmId=_cElig;br.llmErr="";br.options.change()}}),Dr(),dr();',
+        "a3 watches Chat F() modelId changes while idle",
+    )
+
+    content = _replace_once(
+        content,
+        'throw new Error("Could not save voice metadata")};Ys(()=>(r(_t,new C2(',
+        'throw new Error("Could not save voice metadata")};const _syncVoiceChatModel=want0=>{const want=String(want0||"").trim();if(!want)return"";const all=m()??[],wl=want.toLowerCase();const mt=all.find(x=>x.id===want)||all.find(x=>String(x.id||"").toLowerCase()===wl)||all.find(x=>String(x.name||"").toLowerCase()===wl)||all.find(x=>{const xl=String(x.id||"").toLowerCase();return xl.endsWith("."+wl)||xl.endsWith("/"+wl)});const tgt=mt?mt.id:want;if(e(Ur)!==void 0)r(Ur,void 0);const curW=e(Wt),changed=!Array.isArray(curW)||curW.length!==1||curW[0]!==tgt;if(changed)r(Wt,[tgt]);const curB=e(Br);if(!Array.isArray(curB)||curB.length!==1||curB[0]!==tgt)r(Br,[tgt]);if(changed){try{typeof ca==="function"&&ca()}catch{}try{typeof ni==="function"&&typeof a==="function"&&a()&&e(pa)?.id===a()&&Promise.resolve(ni([tgt])).catch(()=>{})}catch{}}return tgt};Ys(()=>(r(_t,new C2(',
+        "Chat _syncVoiceChatModel instance-local helper",
+    )
+
+    content = _replace_once(
+        content,
+        'error:_=>Nt.error(_)})),(()=>{const _onVoiceSel=ev=>{const want=String(ev?.detail?.modelId||"").trim();if(!want)return;const all=m()??[];const mt=all.find(x=>x.id===want)||all.find(x=>String(x.id||"").toLowerCase()===want.toLowerCase())||all.find(x=>String(x.name||"").toLowerCase()===want.toLowerCase());const tgt=mt?mt.id:want;if(e(Ur)!==void 0)r(Ur,void 0);const curW=e(Wt);if(!Array.isArray(curW)||curW.length!==1||curW[0]!==tgt)r(Wt,[tgt]);const curB=e(Br);if(!Array.isArray(curB)||curB.length!==1||curB[0]!==tgt)r(Br,[tgt])};window.addEventListener("owui:voice-select-llm",_onVoiceSel);',
+        'error:_=>Nt.error(_)})),(()=>{const _onVoiceSel=ev=>{if(!re?.())_syncVoiceChatModel(ev?.detail?.modelId)};window.addEventListener("owui:voice-select-llm",_onVoiceSel);const _bootStdM=L()&&e(tt)==="current"&&!e(_t)?.connected&&!re?.()?(window.__owuiGetActiveStdVoiceModelId?.()||""):"";_bootStdM&&_syncVoiceChatModel(_bootStdM);',
+        "Chat _onVoiceSel shared _syncVoiceChatModel & mount sync",
+    )
+
+    content = _replace_once(
+        content,
+        'cs=async(_,H,Ce=null)=>{if(e(Wt).includes(""))throw new Error(b().t("Model not selected"));if(w()&&!a()&&!Ce)return e(Os)?.openFeatureTab("chat",!1,_,H)?(r(Ur,void 0),{status:"submitted"}):(Tr(_),ne(H),qt()?.setText(Tr()),{status:"deferred"});',
+        'cs=async(_,H,Ce=null,_voiceM=null)=>{if(e(Wt).includes("")&&!_voiceM)throw new Error(b().t("Model not selected"));if(w()&&!a()&&!Ce&&!_voiceM)return e(Os)?.openFeatureTab("chat",!1,_,H)?(r(Ur,void 0),{status:"submitted"}):(Tr(_),ne(H),qt()?.setText(Tr()),{status:"deferred"});',
+        "Chat cs accepts _voiceM and bypasses folder tab hijack",
+    )
+
+    content = _replace_once(
+        content,
+        'return va===null?(!ea&&e(we)===Pt&&await Pa(mt),{status:"rejected"}):await Cd(e(we),mt,{modelId:Ce?.modelId??null})}',
+        'return va===null?(!ea&&e(we)===Pt&&await Pa(mt),{status:"rejected"}):await Cd(e(we),mt,{modelId:Ce?.modelId??_voiceM??null})}',
+        "Chat cs passes _voiceM to Cd",
+    )
+
+    content = _replace_once(
+        content,
+        'co=async(_,{_raw:H=!1,bridge:Ce=null}={})=>{if(re()&&Qe())try{await Qe()()}catch(fa){return Nt.error(String(fa)),{status:"rejected"}}if(ha==="uploading")return{status:"deferred"};if(m()===null)return{status:"deferred"};if(Ao(!1),Ce&&(e(Br).length!==1||!Ce.modelId))return{status:"rejected"};const Ge=e(Wt).map(fa=>fa.startsWith("agent:")||(m()??[]).map(fr=>fr.id).includes(fa)?fa:"");if(to(e(Wt),Ge)||r(Wt,Ge),',
+        'co=async(_,{_raw:H=!1,bridge:Ce=null,modelId:_optVoiceModelId=null}={})=>{if(re()&&Qe())try{await Qe()()}catch(fa){return Nt.error(String(fa)),{status:"rejected"}}if(ha==="uploading")return{status:"deferred"};if(m()===null)return{status:"deferred"};if(Ao(!1),Ce&&(e(Br).length!==1||!Ce.modelId))return{status:"rejected"};const _rawVoiceMid=!Ce?(String(_optVoiceModelId||"").trim()||((L()&&e(tt)==="current"&&!e(_t)?.connected&&window.__owuiGetActiveStdVoiceModelId?.())||"")):"";const _pinnedVoiceMid=_rawVoiceMid?_syncVoiceChatModel(_rawVoiceMid):null;const Ge=e(Wt).map(fa=>fa.startsWith("agent:")||(m()??[]).map(fr=>fr.id).includes(fa)?fa:"");if(to(e(Wt),Ge)||r(Wt,Ge),',
+        "Chat co accepts modelId & syncs Standard Voice model",
+    )
+
+    content = _replace_once(
+        content,
+        'return ne([]),qt()?.setText(""),await cs(_,va,Ce)??{status:"rejected"}}',
+        'return ne([]),qt()?.setText(""),await cs(_,va,Ce,_pinnedVoiceMid)??{status:"rejected"}}',
+        "Chat co forwards _pinnedVoiceMid to cs",
+    )
+
+    content = _replace_once(
+        content,
+        '!Ge&&e(Ur)&&(r(Wt,[e(Ur).id]),r(Ur,void 0));const Pt=Ge?[Ge]:e(Wt);!Ge&&e(we).messages[H]&&Na(we,e(we).messages[H].models=[...Pt]);',
+        '!Ge&&e(Ur)&&(r(Wt,[e(Ur).id]),r(Ur,void 0));const Pt=Ge?[Ge]:e(Wt);e(we).messages[H]&&Na(we,e(we).messages[H].models=[...Pt]);',
+        "Chat Cd records Pt in user message models",
+    )
+
+    content = _replace_once(
+        content,
+        'Bm=()=>{let _={};return E()?.features&&(_={voice:L()&&e(tt)==="current"||!!e(_t)?.connected,',
+        'Bm=(_mList=null)=>{const _effM=Array.isArray(_mList)&&_mList.length?_mList:e(Wt);let _={};return E()?.features&&(_={voice:L()&&e(tt)==="current"||!!e(_t)?.connected,',
+        "Chat Bm accepts model override list",
+    )
+
+    content = _replace_once(
+        content,
+        '...(!L()&&!e(_t)?.connected&&window.__owuiConsumeChatAudioOutConfig?(()=>{const _nao=window.__owuiConsumeChatAudioOutConfig(e(Wt));return _nao?{native_audio_out:_nao}:{}})():{}),...(L()&&e(tt)==="current"&&!e(_t)?.connected&&window.__owuiConsumeCallAudioOutConfig?(()=>{const _vn=window.__owuiConsumeCallAudioOutConfig(e(Wt));return _vn?{native_audio_out:_vn}:{}})():{}),',
+        '...(!L()&&!e(_t)?.connected&&window.__owuiConsumeChatAudioOutConfig?(()=>{const _nao=window.__owuiConsumeChatAudioOutConfig(_effM);return _nao?{native_audio_out:_nao}:{}})():{}),...(L()&&e(tt)==="current"&&!e(_t)?.connected&&window.__owuiConsumeCallAudioOutConfig?(()=>{const _vn=window.__owuiConsumeCallAudioOutConfig(_effM);return _vn?{native_audio_out:_vn}:{}})():{}),',
+        "Chat Bm uses _effM for native_audio_out config",
+    )
+
+    content = _replace_once(
+        content,
+        'machine_cwd:Pe?void 0:Ds,features:Bm(),',
+        'machine_cwd:Pe?void 0:Ds,features:Bm([_.id]),',
+        "Chat Qu forwards resolved model to Bm",
+    )
 
     return content
 

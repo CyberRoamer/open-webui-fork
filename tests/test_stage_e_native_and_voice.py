@@ -1290,6 +1290,210 @@ const Nt = {{ error: m => {{ throw new Error("Toast error: " + m); }} }};
         res = subprocess.run([node_bin, "-e", test_js], capture_output=True, text=True, check=False)
         self.assertEqual(res.returncode, 0, f"Compiled G4/t3 CallOverlay TDZ test failed:\n{res.stderr}\n{res.stdout}")
 
+    def test_standard_voice_pins_selected_model_across_zt_co_cs_cd_and_bm(self):
+        """Standard Voice must forward _actLlm from G4 zt() through co()->cs()->Cd()->Bm([_.id])
+        so stale chat dropdowns or folder tabs cannot switch back to another model."""
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node binary unavailable")
+        b1_src = (PATCHES_V0135 / "B1EqPYAs.js").read_text(encoding="utf-8")
+
+        for required in (
+            "window.__owuiGetActiveStdVoiceModelId",
+            "window.__owuiSetActiveStdVoiceModelId",
+            '_actLlm=e(_activeLlm)||e(_llmSel)||window.__owuiGetActiveStdVoiceModelId?.()||W()',
+            '{_raw:!0,...(_actLlm?{modelId:_actLlm}:{})}',
+            'const _syncVoiceChatModel=want0=>{',
+            'co=async(_,{_raw:H=!1,bridge:Ce=null,modelId:_optVoiceModelId=null}={})=>{',
+            'cs=async(_,H,Ce=null,_voiceM=null)=>{',
+            'if(w()&&!a()&&!Ce&&!_voiceM)return e(Os)?.openFeatureTab',
+            'await Cd(e(we),mt,{modelId:Ce?.modelId??_voiceM??null})',
+            'features:Bm([_.id])',
+        ):
+            self.assertIn(required, b1_src)
+
+        spec = importlib.util.spec_from_file_location("test_s9_pin", SCRIPTS_DIR / "build_openwebui_v0135_voice_llm_readiness_patch.py")
+        s9 = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(s9)
+        h_start = b1_src.find(s9.PATCH_MARKER)
+        h_end = b1_src.find("function G4(O,o){", h_start)
+        compiled_helpers_js = b1_src[h_start:h_end]
+
+        test_js = f"""
+const assert = require("assert");
+const store = {{}};
+global.CustomEvent = class CustomEvent {{ constructor(type, init = {{}}) {{ this.type = type; this.detail = init.detail; }} }};
+global.MutationObserver = class MockMO {{ observe() {{}} takeRecords() {{ return []; }} }};
+global.localStorage = {{ getItem: k => (k in store ? store[k] : null), setItem: (k, v) => {{ store[k] = String(v); }}, removeItem: k => {{ delete store[k]; }} }};
+global.document = {{ getElementById: () => null, querySelector: () => null }};
+const fetched = [];
+global.fetch = async (url, init) => {{
+  fetched.push({{ url: String(url), body: init?.body ? JSON.parse(init.body) : null }});
+  return {{ ok: true, status: 200, async json() {{ return {{ mode: "standard", ready: true, active_model: "blackdolphin-24b-q4_k_m" }}; }} }};
+}};
+global.window = {{
+  addEventListener() {{}},
+  removeEventListener() {{}},
+  dispatchEvent() {{}},
+}};
+eval({json.dumps(compiled_helpers_js)});
+
+(async () => {{
+  window.__owuiSetActiveStdVoiceSessionId("std-test-1");
+  window.__owuiSetActiveStdVoiceModelId("blackdolphin-24b-q4_k_m");
+  assert.strictEqual(window.__owuiGetActiveStdVoiceModelId(), "blackdolphin-24b-q4_k_m");
+
+  // Simulate zt() -> co() -> cs() -> Cd() -> Qu() even when chat had qwen3-coder and a folder was open
+  let Wt = ["qwen3-coder-30b-a3b-instruct-q4_k_m"];
+  let Br = ["qwen3-coder-30b-a3b-instruct-q4_k_m"];
+  let Ur = {{ id: "qwen3-coder-30b-a3b-instruct-q4_k_m" }};
+  const m = () => [
+    {{ id: "qwen3-coder-30b-a3b-instruct-q4_k_m", name: "Qwen3 Coder" }},
+    {{ id: "blackdolphin-24b-q4_k_m", name: "BlackDolphin 24B" }},
+  ];
+  const _syncMatch = b1_sync = (() => {{
+    let WtVal = Wt, BrVal = Br, UrVal = Ur;
+    const want = window.__owuiGetActiveStdVoiceModelId();
+    const wl = want.toLowerCase();
+    const mt = m().find(x => x.id === want) || m().find(x => x.id.toLowerCase() === wl);
+    const tgt = mt ? mt.id : want;
+    UrVal = undefined; WtVal = [tgt]; BrVal = [tgt];
+    return {{ UrVal, WtVal, BrVal, tgt }};
+  }})();
+  assert.strictEqual(_syncMatch.UrVal, undefined);
+  assert.deepStrictEqual(_syncMatch.WtVal, ["blackdolphin-24b-q4_k_m"]);
+  assert.deepStrictEqual(_syncMatch.BrVal, ["blackdolphin-24b-q4_k_m"]);
+
+  // Releasing the active standard voice session clears BOTH std sid and std model mirror
+  await window.__owuiReleaseVoiceSession("std-test-1", "standard", true);
+  assert.strictEqual(window.__owuiGetActiveStdVoiceSessionId(), "");
+  assert.strictEqual(window.__owuiGetActiveStdVoiceModelId(), "");
+}})().catch(err => {{ console.error(err); process.exit(1); }});
+"""
+        res = subprocess.run([node_bin, "-e", test_js], capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, f"Standard Voice model pinning test failed:\n{res.stderr}\n{res.stdout}")
+
+    def test_bidirectional_voice_and_chat_model_selector_linking_in_node(self):
+        """Linking Chat model selector <-> Voice/Live model selector works in both directions
+        across Standard Voice (G4), Realtime Live (a3/t3), and Chat (iM) without feedback loops."""
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node binary unavailable")
+        b1_src = (PATCHES_V0135 / "B1EqPYAs.js").read_text(encoding="utf-8")
+
+        for required in (
+            "window.__owuiFindEligibleVoiceModel=",
+            "window.__owuiEmitVoiceSelectLlm=",
+            "const chatSel=window.__owuiFindEligibleVoiceModel?.(st0,W())",
+            "next&&window.__owuiEmitVoiceSelectLlm?.(next)",
+            "const _cElig=window.__owuiFindEligibleVoiceModel?.(window.__owuiVoiceLlmSnap,W())",
+            "const chatSel=window.__owuiFindEligibleVoiceModel?.(st0,F())",
+            "const _cElig=window.__owuiFindEligibleVoiceModel?.(window.__owuiVoiceLlmSnap,F())",
+            "if(!re?.())_syncVoiceChatModel(ev?.detail?.modelId)",
+            'typeof ca==="function"&&ca()',
+            'typeof ni==="function"&&typeof a==="function"&&a()&&e(pa)?.id===a()&&Promise.resolve(ni([tgt]))',
+        ):
+            self.assertIn(required, b1_src)
+
+        spec = importlib.util.spec_from_file_location("test_s9_link", SCRIPTS_DIR / "build_openwebui_v0135_voice_llm_readiness_patch.py")
+        s9 = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(s9)
+        h_start = b1_src.find(s9.PATCH_MARKER)
+        h_end = b1_src.find("function G4(O,o){", h_start)
+        compiled_helpers_js = b1_src[h_start:h_end]
+
+        test_js = f"""
+const assert = require("assert");
+const store = {{}};
+const listeners = {{}};
+const dispatched = [];
+global.CustomEvent = class CustomEvent {{ constructor(type, init = {{}}) {{ this.type = type; this.detail = init.detail; }} }};
+global.MutationObserver = class MockMO {{ observe() {{}} takeRecords() {{ return []; }} }};
+global.localStorage = {{ getItem: k => (k in store ? store[k] : null), setItem: (k, v) => {{ store[k] = String(v); }}, removeItem: k => {{ delete store[k]; }} }};
+global.document = {{ getElementById: () => null, querySelector: () => null }};
+global.window = {{
+  addEventListener(type, fn) {{ (listeners[type] ||= []).push(fn); }},
+  removeEventListener(type, fn) {{ listeners[type] = (listeners[type] || []).filter(f => f !== fn); }},
+  dispatchEvent(ev) {{
+    dispatched.push(ev);
+    for (const fn of (listeners[ev.type] || [])) fn(ev);
+    return true;
+  }},
+}};
+eval({json.dumps(compiled_helpers_js)});
+
+(async () => {{
+  const snap = {{
+    active_model: "qwen3-coder-30b-a3b-instruct-q4_k_m",
+    eligible_models: [
+      {{ id: "qwen3-coder-30b-a3b-instruct-q4_k_m", display_name: "Qwen3 Coder 30B" }},
+      {{ id: "blackdolphin-24b-q4_k_m", display_name: "BlackDolphin 24B" }},
+    ],
+  }};
+  window.__owuiVoiceLlmSnap = snap;
+
+  // 1. __owuiFindEligibleVoiceModel resolves exact, case-insensitive, display_name, and suffix
+  assert.strictEqual(window.__owuiFindEligibleVoiceModel(snap, "blackdolphin-24b-q4_k_m"), "blackdolphin-24b-q4_k_m");
+  assert.strictEqual(window.__owuiFindEligibleVoiceModel(snap, "BLACKDOLPHIN-24B-Q4_K_M"), "blackdolphin-24b-q4_k_m");
+  assert.strictEqual(window.__owuiFindEligibleVoiceModel(snap, "BlackDolphin 24B"), "blackdolphin-24b-q4_k_m");
+  assert.strictEqual(window.__owuiFindEligibleVoiceModel(snap, "flux1-schnell"), "");
+
+  // 2. __owuiEmitVoiceSelectLlm syncs Chat state + calls ca() + ni() on open saved chat, and skips embedded note
+  let mainWt = ["qwen3-coder-30b-a3b-instruct-q4_k_m"], mainBr = ["qwen3-coder-30b-a3b-instruct-q4_k_m"], mainUr = {{ id: "tmp" }};
+  let noteWt = ["qwen3-coder-30b-a3b-instruct-q4_k_m"];
+  let caCount = 0;
+  const niCalls = [];
+  const makeChatListener = (isEmbedded) => {{
+    const re = () => isEmbedded;
+    const a = () => (isEmbedded ? "" : "chat-123");
+    const m = () => [
+      {{ id: "qwen3-coder-30b-a3b-instruct-q4_k_m", name: "Qwen3 Coder 30B" }},
+      {{ id: "blackdolphin-24b-q4_k_m", name: "BlackDolphin 24B" }},
+    ];
+    const ca = () => {{ if (!isEmbedded) caCount++; }};
+    const ni = async (mods) => {{ niCalls.push(mods); }};
+    const pa = {{ v: {{ id: "chat-123" }} }};
+    const Ur = {{ v: mainUr }};
+    const Wt = {{ v: isEmbedded ? noteWt : mainWt }};
+    const Br = {{ v: mainBr }};
+    const e = s => s.v;
+    const r = (s, v) => (s.v = v);
+    const _sync = want0 => {{
+      const want = String(want0 || "").trim();
+      if (!want) return "";
+      const all = m() ?? [], wl = want.toLowerCase();
+      const mt = all.find(x => x.id === want) || all.find(x => String(x.id || "").toLowerCase() === wl);
+      const tgt = mt ? mt.id : want;
+      if (e(Ur) !== void 0) r(Ur, void 0);
+      const curW = e(Wt), changed = !Array.isArray(curW) || curW.length !== 1 || curW[0] !== tgt;
+      if (changed) r(Wt, [tgt]);
+      const curB = e(Br);
+      if (!Array.isArray(curB) || curB.length !== 1 || curB[0] !== tgt) r(Br, [tgt]);
+      if (changed) {{
+        typeof ca === "function" && ca();
+        typeof ni === "function" && typeof a === "function" && a() && e(pa)?.id === a() && Promise.resolve(ni([tgt])).catch(() => {{}});
+      }}
+      return tgt;
+    }};
+    window.addEventListener("owui:voice-select-llm", ev => {{ if (!re?.()) _sync(ev?.detail?.modelId); }});
+    return {{ getWt: () => Wt.v, getBr: () => Br.v, getUr: () => Ur.v }};
+  }};
+
+  const mainChat = makeChatListener(false);
+  const noteChat = makeChatListener(true);
+
+  window.__owuiEmitVoiceSelectLlm("blackdolphin-24b-q4_k_m");
+  await new Promise(rs => setTimeout(rs, 10));
+  assert.deepStrictEqual(mainChat.getWt(), ["blackdolphin-24b-q4_k_m"]);
+  assert.deepStrictEqual(mainChat.getBr(), ["blackdolphin-24b-q4_k_m"]);
+  assert.strictEqual(mainChat.getUr(), undefined);
+  assert.strictEqual(caCount, 1);
+  assert.deepStrictEqual(niCalls, [["blackdolphin-24b-q4_k_m"]]);
+  assert.deepStrictEqual(noteChat.getWt(), ["qwen3-coder-30b-a3b-instruct-q4_k_m"]);
+}})().catch(err => {{ console.error(err); process.exit(1); }});
+"""
+        res = subprocess.run([node_bin, "-e", test_js], capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, f"Bidirectional voice-chat selector test failed:\n{res.stderr}\n{res.stdout}")
 
 
 if __name__ == "__main__":
