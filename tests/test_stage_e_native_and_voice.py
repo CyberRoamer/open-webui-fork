@@ -1031,6 +1031,254 @@ assert.strictEqual(ctrls.style.display, "inline-flex");
         res = subprocess.run([node_bin, "-e", test_js], capture_output=True, text=True, check=False)
         self.assertEqual(res.returncode, 0, f"Node MO Stage E test failed:\n{res.stderr}\n{res.stdout}")
 
+    def test_node_compiled_g4_and_t3_call_overlays_execute_without_tdz_errors(self):
+        """Execute extracted compiled G4 & t3 CallOverlay setup blocks from B1EqPYAs.js in Node.
+
+        Regresses the ReferenceError: can't access lexical declaration '_syncG4TtsPill' before
+        initialization when mounting G4 or t3 synchronously with initial audio cache state.
+        """
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node binary unavailable")
+        b1_src = (PATCHES_V0135 / "B1EqPYAs.js").read_text(encoding="utf-8")
+
+        spec = importlib.util.spec_from_file_location("test_s9_tdz", SCRIPTS_DIR / "build_openwebui_v0135_voice_llm_readiness_patch.py")
+        s9 = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(s9)
+        h_start = b1_src.find(s9.PATCH_MARKER)
+        h_end = b1_src.find("function G4(O,o){", h_start)
+        self.assertGreater(h_start, 0)
+        self.assertGreater(h_end, h_start)
+        compiled_helpers_js = b1_src[h_start:h_end]
+
+        g4_s = b1_src.find("var _sttRender=ot=>{")
+        g4_end = b1_src.find(";x(_sttSlot,ot=>{ot(_sttRender)})", g4_s)
+        self.assertGreater(g4_s, 0)
+        self.assertGreater(g4_end, g4_s)
+        g4_block_js = b1_src[g4_s:g4_end]
+
+        t3_s = b1_src.find('if(_sel){xe.style.flexDirection="column";')
+        t3_end_anchor = 'xe.insertBefore(_sttEl,ze),window.__owuiSyncCoachOverlayState?.()}'
+        t3_end_idx = b1_src.find(t3_end_anchor, t3_s)
+        self.assertGreater(t3_s, 0)
+        self.assertGreater(t3_end_idx, t3_s)
+        t3_block_js = b1_src[t3_s:t3_end_idx + len(t3_end_anchor)]
+
+        test_js = f"""
+try {{
+const assert = require("assert");
+const store = {{}};
+const listeners = {{}};
+const domListeners = [];
+const effCallbacks = [];
+const rafQueue = [];
+
+global.CustomEvent = class CustomEvent {{ constructor(type, init = {{}}) {{ this.type = type; this.detail = init.detail; }} }};
+global.MutationObserver = class MockMO {{ observe() {{}} takeRecords() {{ return []; }} }};
+global.requestAnimationFrame = cb => {{ rafQueue.push(cb); return rafQueue.length; }};
+global.localStorage = {{ getItem: k => (k in store ? store[k] : null), setItem: (k, v) => {{ store[k] = String(v); }}, removeItem: k => {{ delete store[k]; }} }};
+
+function makeEl(tag, attrs = {{}}) {{
+  const style = {{ display: "" }};
+  const cls = new Set();
+  const el = {{
+    tagName: tag.toUpperCase(), style, attrs: {{ ...attrs }}, children: [], options: [],
+    parentElement: null, parentNode: null, nextSibling: null, textContent: "", value: "", checked: false, disabled: false, className: "",
+    classList: {{ add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c), toggle: (c, force) => {{ const on = force === undefined ? !cls.has(c) : Boolean(force); if (on) cls.add(c); else cls.delete(c); return on; }} }},
+    setAttribute(k, v) {{ this.attrs[k] = String(v); }},
+    getAttribute(k) {{ return k in this.attrs ? this.attrs[k] : null; }},
+    removeAttribute(k) {{ delete this.attrs[k]; }},
+    addEventListener(ev, fn) {{ domListeners.push({{ el: this, ev, fn }}); }},
+    appendChild(c) {{ c.parentElement = this; c.parentNode = this; this.children.push(c); if (this.tagName === "SELECT" && c.tagName === "OPTION") this.options.push(c); if (this.tagName === "SELECT" && c.tagName === "OPTGROUP") this.options.push(...c.children); return c; }},
+    insertBefore(n, r) {{ n.parentElement = this; n.parentNode = this; const idx = r ? this.children.indexOf(r) : -1; if (idx >= 0) this.children.splice(idx, 0, n); else this.children.push(n); return n; }},
+    replaceChildren(...a) {{ this.children = []; this.options = []; for (const x of a) this.appendChild(x); }},
+    contains(t) {{ return t === this || this.children.some(c => c.contains && c.contains(t)); }},
+    querySelector(sel) {{
+      const m = sel.match(/\\[data-testid="([^"]+)"\\]/);
+      const want = m ? m[1] : null;
+      const walk = node => {{
+        if (want && node.attrs && node.attrs["data-testid"] === want) return node;
+        for (const c of (node.children || [])) {{ const hit = walk(c); if (hit) return hit; }}
+        return null;
+      }};
+      return walk(this);
+    }},
+  }};
+  return el;
+}}
+
+const wrap = makeEl("div");
+const testIds = [
+  "call-llm-select-wrap","call-llm-model","call-voice-toggle","call-lock-controls-wrap","call-lock-controls",
+  "call-native-audio-in-wrap","call-native-audio-in","call-native-audio-out-wrap","call-native-audio-out",
+  "call-tts-vram-wrap","call-tts-vram","call-stt-vram-wrap","call-stt-vram","call-stt-pill","call-tts-pill",
+  "call-stt-language","call-stt-model","call-stt-enforce","call-stt-enforce-wrap","call-lang-sync",
+  "call-tts-engine","call-tts-language","call-tts-voice","call-tts-speed-wrap","call-tts-speed","call-tts-speed-val",
+  "call-tts-pitch-wrap","call-tts-pitch","call-tts-pitch-val","call-tts-tune-reset","call-tts-enforce","call-tts-enforce-wrap",
+  "call-live-captions","call-caption-role","call-caption-text","call-rt-model-wrap","call-realtime-model"
+];
+for (const tid of testIds) {{
+  const tag = (tid.includes("language") || tid.includes("model") || tid === "call-tts-engine" || tid === "call-tts-voice") ? "select"
+            : (tid.includes("toggle") || tid.includes("sync") || tid.includes("reset")) ? "button"
+            : (tid.includes("controls") || tid.includes("enforce") || tid.includes("audio") || tid.includes("vram")) && !tid.endsWith("-wrap") ? "input"
+            : "div";
+  wrap.appendChild(makeEl(tag, {{ "data-testid": tid }}));
+}}
+
+global.document = {{
+  body: wrap,
+  createElement: t => makeEl(t),
+  getElementById: () => null,
+  querySelector: sel => wrap.querySelector(sel),
+}};
+global.window = {{
+  addEventListener: (ev, fn) => {{ (listeners[ev] ||= []).push(fn); }},
+  dispatchEvent: ev => {{ for (const fn of (listeners[ev.type] || [])) fn(ev); }},
+}};
+
+eval({json.dumps(compiled_helpers_js)});
+window.__owuiVoiceLlmSnap = {{
+  status: "ready",
+  active_model: "qwen3-omni",
+  eligible_models: [{{
+    id: "qwen3-omni",
+    raw_audio_input: true,
+    raw_audio_output: true,
+    audio_capabilities: {{
+      native_audio_input: true,
+      native_audio_output: true,
+      speaker_mode: "fixed_speakers",
+      builtin_speakers: [{{ id: "chelsie", label: "Chelsie", languages: ["en", "zh"] }}],
+      default_speaker: "chelsie",
+      supported_synthesis_languages: ["en", "zh"],
+    }},
+  }}],
+}};
+window.__owuiAudioCapsCache = {{
+  features: {{ stt_selection: true, tts_selection: true }},
+  stt_languages: [{{ code: "en", label: "English" }}],
+  tts_languages: [{{ code: "en", label: "English" }}],
+  stt_models: [{{ id: "whisper-1", name: "Whisper", languages: ["en"] }}],
+  tts_engines: [{{ engine_name: "piper", operational_status: "ready", supported_languages: ["en"], tunable_specs: [] }}],
+  tts_presets: [{{ voice_model_id: "default-tts", display_name: "Default TTS" }}],
+  tts_voices: [{{ id: "en_US-lessac-medium", name: "Lessac", engine: "piper", language: "en" }}],
+}};
+window.__owuiGetAudioCaps = () => Promise.resolve(window.__owuiAudioCapsCache);
+window.__owuiGetRealtimeModels = () => Promise.resolve({{ models: [] }});
+window.__owuiRenderLiveCaptions = () => {{}};
+
+const sig = v => ({{ v }});
+const u = v => sig(v);
+const e = s => (s && typeof s === "object" && "v" in s ? s.v : s);
+const r = (s, v) => {{ if (s && typeof s === "object") s.v = v; return v; }};
+const h = v => v;
+const S = (ev, el, fn) => el && el.addEventListener && el.addEventListener(ev, fn);
+const f = fn => effCallbacks.push(fn);
+const J = (_dep, fn) => effCallbacks.push(fn);
+const l = () => {{}};
+const Nt = {{ error: m => {{ throw new Error("Toast error: " + m); }} }};
+
+// 1. Mount G4 _sttRender synchronously and flush effects
+(() => {{
+  const xe = sig(false), _voiceRunning = sig(false), _llmSel = sig("qwen3-omni"), _activeLlm = sig("qwen3-omni");
+  const _llmChecking = sig(false), _llmLoading = sig(false), _llmErr = sig("");
+  const _sttLocal = sig("en"), _ttsLocal = sig("en"), _sttEnforce = sig(false), _ttsEnforce = sig(false);
+  const _ttsPresetLocal = sig("tts-1"), _ttsEngineLocal = sig(""), _ttsVoiceLocal = sig("");
+  const _ttsTuneCombo = sig(""), _ttsSpeedLocal = sig(null), _ttsPitchLocal = sig(null);
+  const _capRole = sig(""), _capText = sig(""), _sttModelLocal = sig("whisper-1");
+  const _STT_LANGS = [["en", "English"]], _TTS_LANGS = [["en", "English"]];
+  const _sttNorm = v => String(v || "").trim().toLowerCase();
+  const _effSttModel = () => "whisper-1";
+  const Te = () => "en_US-lessac-medium";
+  const d = () => true;
+  const c = () => ({{ audio: {{ tts: {{ gatewayPreset: "tts-1", voice: "alloy" }}, stt: {{}} }} }});
+  const _sttWrap = () => wrap;
+  const _persistAudio = () => {{}};
+  const _setSttLang = () => {{}}, _setSttModel = () => {{}}, _setSttEnforce = () => {{}};
+  const _setTtsTarget = () => {{}}, _setTtsLang = () => {{}}, _setTtsVoice = () => {{}};
+  const _setTtsSpeed = () => {{}}, _setTtsPitch = () => {{}}, _resetTtsTuning = () => {{}};
+  const _setTtsEnforce = () => {{}}, _syncSttTtsLang = () => {{}}, _toggleStdVoice = () => {{}};
+
+  {g4_block_js}
+  // Cold boot (null caches) + populated native mode without TDZ errors
+  const savedSnap = window.__owuiVoiceLlmSnap;
+  const savedCaps = window.__owuiAudioCapsCache;
+  window.__owuiVoiceLlmSnap = null;
+  window.__owuiAudioCapsCache = null;
+  _sttRender(makeEl("div"));
+  while (effCallbacks.length) effCallbacks.shift()();
+  window.__owuiVoiceLlmSnap = savedSnap;
+  window.__owuiAudioCapsCache = savedCaps;
+  effCallbacks.length = 0;
+  _sttRender(makeEl("div"));
+  while (effCallbacks.length) effCallbacks.shift()();
+  const ttsPill = wrap.querySelector('[data-testid="call-tts-pill"]');
+  const teSelEl = wrap.querySelector('[data-testid="call-tts-engine"]');
+  const natGrp = ttsPill.querySelector('[data-testid="call-native-tts-group"]');
+  assert.strictEqual(ttsPill.getAttribute("data-tts-mode"), "native", "G4 should switch call-tts-pill to native mode cleanly without TDZ");
+  assert.strictEqual(ttsPill.style.display, "inline-flex");
+  assert.strictEqual(teSelEl.style.display, "none");
+  assert.ok(natGrp && natGrp.style.display === "inline-flex");
+}})();
+
+// 2. Mount t3 realtime block synchronously and flush effects
+(() => {{
+  let _rtTuneCombo = "";
+  const _rtLlmBusy = sig(false), xe = wrap, ze = null, D = wrap;
+  const _rtL = [["en", "English"]];
+  const _rtN = v => String(v || "").trim().toLowerCase();
+  const _effRtSttModel = () => "whisper-1";
+  const _rtSt = () => ({{ audio: {{ tts: {{ gatewayPreset: "tts-1" }}, stt: {{ language: "en" }}, realtime: {{}} }} }});
+  const C = () => ({{ connected: false, connecting: false, reconnecting: false, selectedLlmId: "qwen3-omni", activeLlmId: "qwen3-omni", options: {{ change: () => {{}} }} }});
+  const _sttWrap = () => wrap;
+  const _persistRt = () => Promise.resolve();
+  const _setRtStt = () => {{}}, _setRtSttModel = () => {{}}, _setRtSttEnf = () => {{}};
+  const _setRtTtsTarget = () => {{}}, _setRtTts = () => {{}}, _setRtTtsVoice = () => {{}};
+  const _setRtTtsSpeed = () => {{}}, _setRtTtsPitch = () => {{}}, _resetRtTtsTuning = () => {{}}, _setRtTtsEnf = () => {{}};
+  const _syncRtLangs = () => {{}}, _setRtVoiceModel = () => {{}};
+  let _sel = wrap.querySelector('[data-testid="call-stt-language"]');
+  const _sttEl = wrap;
+  const _rtMW = wrap.querySelector('[data-testid="call-rt-model-wrap"]');
+  const _rtMSel = wrap.querySelector('[data-testid="call-realtime-model"]');
+  const _mSel = wrap.querySelector('[data-testid="call-stt-model"]');
+  const _sttCb = wrap.querySelector('[data-testid="call-stt-enforce"]');
+  const _sttCbW = wrap.querySelector('[data-testid="call-stt-enforce-wrap"]');
+  const _syncBtn = wrap.querySelector('[data-testid="call-lang-sync"]');
+  const _teSel = wrap.querySelector('[data-testid="call-tts-engine"]');
+  const _tSel = wrap.querySelector('[data-testid="call-tts-language"]');
+  const _tvSel = wrap.querySelector('[data-testid="call-tts-voice"]');
+  const _tspW = wrap.querySelector('[data-testid="call-tts-speed-wrap"]');
+  const _tspEl = wrap.querySelector('[data-testid="call-tts-speed"]');
+  const _tspV = wrap.querySelector('[data-testid="call-tts-speed-val"]');
+  const _tptW = wrap.querySelector('[data-testid="call-tts-pitch-wrap"]');
+  const _tptEl = wrap.querySelector('[data-testid="call-tts-pitch"]');
+  const _tptV = wrap.querySelector('[data-testid="call-tts-pitch-val"]');
+  const _tResetBtn = wrap.querySelector('[data-testid="call-tts-tune-reset"]');
+  const _ttsCb = wrap.querySelector('[data-testid="call-tts-enforce"]');
+  const _ttsCbW = wrap.querySelector('[data-testid="call-tts-enforce-wrap"]');
+  const _capBox = wrap.querySelector('[data-testid="call-live-captions"]');
+  const _capREl = wrap.querySelector('[data-testid="call-caption-role"]');
+  const _capTEl = wrap.querySelector('[data-testid="call-caption-text"]');
+
+  {t3_block_js}
+  while (effCallbacks.length) effCallbacks.shift()();
+  const rtTtsPill = wrap.querySelector('[data-testid="call-tts-pill"]');
+  const rtTeSel = wrap.querySelector('[data-testid="call-tts-engine"]');
+  const rtNatGrp = rtTtsPill.querySelector('[data-testid="call-native-tts-group"]');
+  assert.strictEqual(rtTtsPill.getAttribute("data-tts-mode"), "native", "t3 should switch call-tts-pill to native mode cleanly without TDZ");
+  assert.strictEqual(rtTtsPill.style.display, "inline-flex");
+  assert.strictEqual(rtTeSel.style.display, "none");
+  assert.ok(rtNatGrp && rtNatGrp.style.display === "inline-flex");
+}})();
+}} catch (err) {{
+  console.error(err.name + ": " + err.message);
+  process.exit(1);
+}}
+"""
+        res = subprocess.run([node_bin, "-e", test_js], capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, f"Compiled G4/t3 CallOverlay TDZ test failed:\n{res.stderr}\n{res.stdout}")
+
+
 
 if __name__ == "__main__":
     unittest.main()

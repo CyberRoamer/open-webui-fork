@@ -384,6 +384,17 @@ def apply_stage_e_native_and_voice_patch(content: str) -> str:
     content = _replace_once(content, old_multi_v, new_multi_v, "Multilingual custom voice filtering & reference_language label")
 
     # 5. Wire G4 Standard CallOverlay: switch call-tts-pill between External TTS and Native Audio cleanly
+    # Declare _syncG4TtsPill BEFORE _renderG4Opts so initial synchronous _renderG4Opts(...) avoids TDZ ReferenceError.
+    old_g4_render_head = '_g4CapSt={};const _renderG4Opts=(cp,persistCoerce)=>{'
+    new_g4_render_head = (
+        '_g4CapSt={};'
+        'const _syncG4TtsPill=(sn0,cp0)=>{const _m0=String(e(_llmSel)||e(_activeLlm)||"").trim(),lk0=Boolean(e(_voiceRunning)&&e(_lockControls));'
+        'const _nat=window.__owuiSyncCallTtsPillMode?.({ttsPill:_ttsPill,ttsEngineSel:_teSel,ttsSel:_tSel,ttsVoiceSel:_tvSel,spWrap:_tspW,ptWrap:_tptW,tuneReset:_tResetBtn,ttsCbW:_ttsCbW,syncBtn:_syncBtn,nativeOutCb:_nativeOutCb},{sn:sn0,caps:cp0,modelId:_m0,mode:"standard",locked:lk0,onNativeChange:()=>{_syncG4TtsPill(window.__owuiVoiceLlmSnap,window.__owuiAudioCapsCache)}});'
+        'return Boolean(_nat)};'
+        'const _renderG4Opts=(cp,persistCoerce)=>{'
+    )
+    content = _replace_once(content, old_g4_render_head, new_g4_render_head, "G4 declare _syncG4TtsPill before _renderG4Opts")
+
     old_g4_sync_btn = '_syncBtn&&S("click",_syncBtn,()=>{if(e(_voiceRunning)&&e(_lockControls))return;_syncSttTtsLang()});'
     new_g4_sync_btn = (
         '_syncBtn&&S("click",_syncBtn,()=>{if(e(_voiceRunning)&&e(_lockControls))return;'
@@ -398,9 +409,6 @@ def apply_stage_e_native_and_voice_patch(content: str) -> str:
         'const _syncG4Ui=sn=>{window.__owuiSyncVoiceLlmControls({selWrap:_llmSelWrap,selEl:_llmSelEl,toggleBtn:_voiceToggleBtn,lockWrap:_lockWrap,lockCb:_lockCb,nativeInWrap:_nativeInWrap,nativeInCb:_nativeInCb,nativeOutWrap:_nativeOutWrap,nativeOutCb:_nativeOutCb,ttsVramWrap:_ttsVramWrap,ttsVramCb:_ttsVramCb,sttVramWrap:_sttVramWrap,sttVramCb:_sttVramCb},sn,{selectedModel:e(_llmSel),activeModel:e(_activeLlm),checking:e(_llmChecking),loading:e(_llmLoading),listening:e(_voiceRunning),mode:"standard"})};'
     )
     new_g4_sync_ui = (
-        'const _syncG4TtsPill=(sn0,cp0)=>{const _m0=String(e(_llmSel)||e(_activeLlm)||"").trim(),lk0=Boolean(e(_voiceRunning)&&e(_lockControls));'
-        'const _nat=window.__owuiSyncCallTtsPillMode?.({ttsPill:_ttsPill,ttsEngineSel:_teSel,ttsSel:_tSel,ttsVoiceSel:_tvSel,spWrap:_tspW,ptWrap:_tptW,tuneReset:_tResetBtn,ttsCbW:_ttsCbW,syncBtn:_syncBtn,nativeOutCb:_nativeOutCb},{sn:sn0,caps:cp0,modelId:_m0,mode:"standard",locked:lk0,onNativeChange:()=>{_syncG4TtsPill(window.__owuiVoiceLlmSnap,window.__owuiAudioCapsCache)}});'
-        'return Boolean(_nat)};'
         'const _syncG4Ui=sn=>{window.__owuiSyncVoiceLlmControls({selWrap:_llmSelWrap,selEl:_llmSelEl,toggleBtn:_voiceToggleBtn,lockWrap:_lockWrap,lockCb:_lockCb,nativeInWrap:_nativeInWrap,nativeInCb:_nativeInCb,nativeOutWrap:_nativeOutWrap,nativeOutCb:_nativeOutCb,ttsVramWrap:_ttsVramWrap,ttsVramCb:_ttsVramCb,sttVramWrap:_sttVramWrap,sttVramCb:_sttVramCb},sn,{selectedModel:e(_llmSel),activeModel:e(_activeLlm),checking:e(_llmChecking),loading:e(_llmLoading),listening:e(_voiceRunning),mode:"standard"});'
         '_syncG4TtsPill(sn,window.__owuiAudioCapsCache)};'
     )
