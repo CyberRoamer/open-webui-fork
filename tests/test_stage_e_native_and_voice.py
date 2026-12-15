@@ -806,12 +806,14 @@ assert.strictEqual(badge.textContent, "Native Audio");
 for (const extEl of [teSel, tSel, tvSel, spWrap, ptWrap, tuneReset, ttsCbW]) {{
   assert.strictEqual(extEl.style.display, "none", "External TTS control must be hidden in Native Audio mode");
 }}
-const modeChip = ttsPill.querySelector('[data-testid="call-native-speaker-mode"]');
+assert.strictEqual(ttsPill.querySelector('[data-testid="call-native-speaker-mode"]'), null, "Redundant speaker-mode badge must not be rendered");
+const natGroup = ttsPill.querySelector('[data-testid="call-native-tts-group"]');
 const nLang = ttsPill.querySelector('[data-testid="call-native-language"]');
 const nVoice = ttsPill.querySelector('[data-testid="call-native-voice"]');
 const tempWrap = ttsPill.querySelector('[data-testid="call-native-temp-wrap"]');
 const lpWrap = ttsPill.querySelector('[data-testid="call-native-lp-wrap"]');
-assert.strictEqual(modeChip.textContent, "Fixed Speakers");
+assert.strictEqual(natGroup.style.display, "contents", "Native group must use display:contents so wrapped items align evenly in call-tts-pill");
+assert.ok(!nLang.className.includes("gap-1.5") && nLang.className.includes("leading-tight"));
 const qwenVoiceVals = nVoice.options.map(o => o.value);
 assert.ok(qwenVoiceVals.includes("chelsie") && qwenVoiceVals.includes("ethan") && qwenVoiceVals.includes("aiden"));
 assert.ok(qwenVoiceVals.includes("alloy") && qwenVoiceVals.includes("qingliang"), "Aliases exposed cleanly");
@@ -831,7 +833,7 @@ assert.deepStrictEqual(window.__owuiGetRealtimeNativeAudioPayload("qwen3-omni"),
 
 // Switch to MiniCPM-o -> does NOT leak 'ethan' or 'ja'; exposes custom voices + temp/length_penalty in Standard mode
 window.__owuiSyncCallTtsPillMode(pillDom, {{ sn: sampleSnap, caps: sampleAudioCaps, modelId: "minicpm-o-4.5", mode: "standard" }});
-assert.strictEqual(modeChip.textContent, "Voice Cloning");
+assert.strictEqual(ttsPill.querySelector('[data-testid="call-native-speaker-mode"]'), null);
 const miniLangs = nLang.options.map(o => o.value);
 assert.deepStrictEqual(miniLangs, ["", "en", "zh"]);
 const miniVoicesZhAll = nVoice.options.map(o => o.value);
@@ -887,10 +889,18 @@ const chatBtn = rootDom.querySelector('[data-testid="chat-native-audio-out-toggl
 const chatCtrls = rootDom.querySelector('[data-testid="chat-native-audio-controls"]');
 assert.ok(chatBtn && chatCtrls);
 assert.strictEqual(chatCtrls.style.display, "inline-flex");
+assert.ok(chatCtrls.className.includes("rounded-2xl") && chatCtrls.className.includes("gap-x-2") && chatCtrls.className.includes("gap-y-1"));
+assert.ok(!chatCtrls.className.includes("rounded-full") && !chatCtrls.className.includes("emerald-500/"));
+assert.ok((chatCtrls.attrs.style || "").includes("rgba(16,185,129"));
 const chatVoice = rootDom.querySelector('[data-testid="chat-native-audio-voice"]');
+const chatLang = rootDom.querySelector('[data-testid="chat-native-audio-language"]');
 const chatTemp = rootDom.querySelector('[data-testid="chat-native-tts-temp"]');
+const chatLp = rootDom.querySelector('[data-testid="chat-native-length-penalty"]');
 assert.ok(chatVoice.options.some(o => o.value === "custom:alice"));
+assert.ok((chatLang.attrs.style || "").includes("max-width:") && !chatLang.className.includes("max-w-[7rem]"));
 assert.strictEqual(chatTemp.attrs["data-testid"], "chat-native-tts-temp");
+assert.ok(chatTemp.className.includes("w-12") && !chatTemp.className.includes("w-11") && (chatTemp.attrs.style || "").includes("width:"));
+assert.ok(chatLp.className.includes("w-12") && !chatLp.className.includes("w-11") && (chatLp.attrs.style || "").includes("border:"));
 window.__owuiSetChatNativeAudioOutEnabled(false);
 assert.strictEqual(rootDom.querySelector('[data-testid="chat-native-audio-controls"]').style.display, "none");
 
@@ -1218,7 +1228,8 @@ const Nt = {{ error: m => {{ throw new Error("Toast error: " + m); }} }};
   assert.strictEqual(ttsPill.getAttribute("data-tts-mode"), "native", "G4 should switch call-tts-pill to native mode cleanly without TDZ");
   assert.strictEqual(ttsPill.style.display, "inline-flex");
   assert.strictEqual(teSelEl.style.display, "none");
-  assert.ok(natGrp && natGrp.style.display === "inline-flex");
+  assert.ok(natGrp && natGrp.style.display === "contents");
+  assert.strictEqual(ttsPill.querySelector('[data-testid="call-native-speaker-mode"]'), null);
 }})();
 
 // 2. Mount t3 realtime block synchronously and flush effects
@@ -1268,7 +1279,8 @@ const Nt = {{ error: m => {{ throw new Error("Toast error: " + m); }} }};
   assert.strictEqual(rtTtsPill.getAttribute("data-tts-mode"), "native", "t3 should switch call-tts-pill to native mode cleanly without TDZ");
   assert.strictEqual(rtTtsPill.style.display, "inline-flex");
   assert.strictEqual(rtTeSel.style.display, "none");
-  assert.ok(rtNatGrp && rtNatGrp.style.display === "inline-flex");
+  assert.ok(rtNatGrp && rtNatGrp.style.display === "contents");
+  assert.strictEqual(rtTtsPill.querySelector('[data-testid="call-native-speaker-mode"]'), null);
 }})();
 }} catch (err) {{
   console.error(err.name + ": " + err.message);
