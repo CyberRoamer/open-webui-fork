@@ -770,6 +770,420 @@ console.log("G4_AND_WEBSPEECH_OK");
         out = _run_node(script, module=True)
         self.assertIn("G4_AND_WEBSPEECH_OK", out)
 
+    def test_mobile_wav_header_and_blob_url_single_and_multi_chunk_pcm16(self):
+        script = f"""
+import assert from "node:assert/strict";
+const createdBlobs = [];
+const revokedUrls = [];
+let blobSeq = 0;
+globalThis.window = {{}};
+globalThis.Blob = class MockBlob {{
+  constructor(parts, opts = {{}}) {{
+    this.parts = parts;
+    this.type = opts.type || "";
+  }}
+}};
+globalThis.URL = {{
+  createObjectURL: (blob) => {{
+    const u = `blob:mock/${{++blobSeq}}`;
+    createdBlobs.push({{ url: u, blob }});
+    return u;
+  }},
+  revokeObjectURL: (u) => revokedUrls.push(u),
+}};
+const playedEls = [];
+globalThis.Audio = class MockAudio {{
+  constructor(src = "") {{
+    this.src = src;
+    this.attrs = {{}};
+    this.listeners = {{}};
+    this.paused = true;
+    playedEls.push(this);
+  }}
+  setAttribute(k, v) {{ this.attrs[k] = v; }}
+  addEventListener(k, fn) {{ (this.listeners[k] ||= []).push(fn); }}
+  play() {{ this.paused = false; return Promise.resolve(); }}
+  pause() {{ this.paused = true; }}
+}};
+globalThis.CustomEvent = class CustomEvent {{}};
+
+{self.stage_j_js}
+
+// 1. Single-chunk headerless pcm16 MUST receive a valid 44-byte RIFF/WAVE header at 24kHz
+const pcmBytes = new Uint8Array(4800);
+for (let i = 0; i < pcmBytes.length; i++) pcmBytes[i] = (i * 17) & 0xff;
+const pcmB64 = Buffer.from(pcmBytes).toString("base64");
+
+const built = window.__owuiBuildWavPlaybackUrl({{
+  chunks: [pcmB64],
+  format: "pcm16",
+  sample_rate: 24000,
+}});
+assert.strictEqual(built.blobCreated, true);
+assert.ok(built.url.startsWith("blob:mock/"));
+const wavU8 = new Uint8Array(createdBlobs[0].blob.parts[0]);
+assert.strictEqual(wavU8.length, 44 + 4800);
+assert.strictEqual(String.fromCharCode(...wavU8.slice(0, 4)), "RIFF");
+assert.strictEqual(String.fromCharCode(...wavU8.slice(8, 12)), "WAVE");
+assert.strictEqual(String.fromCharCode(...wavU8.slice(12, 16)), "fmt ");
+assert.strictEqual(String.fromCharCode(...wavU8.slice(36, 40)), "data");
+const dv = new DataView(wavU8.buffer, wavU8.byteOffset, wavU8.byteLength);
+assert.strictEqual(dv.getUint32(4, true), 36 + 4800);
+assert.strictEqual(dv.getUint16(20, true), 1);
+assert.strictEqual(dv.getUint16(22, true), 1);
+assert.strictEqual(dv.getUint32(24, true), 24000);
+assert.strictEqual(dv.getUint32(40, true), 4800);
+
+const uriSingle = window.__owuiBuildWavDataUri({{
+  data: pcmB64,
+  format: "pcm16",
+  sample_rate: 24000,
+}});
+assert.ok(uriSingle.startsWith("data:audio/wav;base64,"));
+const rawSingle = Buffer.from(uriSingle.split(",")[1], "base64");
+assert.strictEqual(rawSingle.length, 44 + 4800);
+assert.strictEqual(rawSingle.slice(0, 4).toString("ascii"), "RIFF");
+
+// 2. Multi-chunk RIFF-wrapped + raw pcm16 concatenates cleanly
+const wavChunk1 = Buffer.from(wavU8);
+const wavChunk2 = Buffer.from(wavU8);
+const uriMulti = window.__owuiBuildWavPlaybackUrl({{
+  chunks: [wavChunk1.toString("base64"), wavChunk2.toString("base64")],
+  format: "pcm16",
+  sample_rate: 24000,
+}});
+assert.strictEqual(uriMulti.blobCreated, true);
+const multiU8 = new Uint8Array(createdBlobs[1].blob.parts[0]);
+assert.strictEqual(multiU8.length, 44 + 9600);
+assert.strictEqual(new DataView(multiU8.buffer).getUint32(40, true), 9600);
+
+// 3. __owuiPlayNativeChatAudio uses inline attributes & revokes previous Blob URL when replaced
+assert.strictEqual(window.__owuiPlayNativeChatAudio({{ audio: {{ chunks: [pcmB64], format: "pcm16", sample_rate: 24000 }} }}), true);
+const firstAudio = playedEls[0];
+assert.strictEqual(firstAudio.attrs.playsinline, "");
+assert.strictEqual(firstAudio.attrs["webkit-playsinline"], "");
+const firstBlob = firstAudio.__owuiBlobUrl;
+assert.ok(firstBlob);
+assert.strictEqual(window.__owuiPlayNativeChatAudio({{ audio: {{ chunks: [pcmB64], format: "pcm16", sample_rate: 24000 }} }}), true);
+assert.ok(revokedUrls.includes(firstBlob), "Replacing active chat audio must revoke previous blob URL");
+
+// 4. Data URI fallback when Blob/URL.createObjectURL is unavailable
+delete globalThis.URL;
+const dataFallback = window.__owuiBuildWavPlaybackUrl({{ chunks: [pcmB64], format: "pcm16", sample_rate: 24000 }});
+assert.strictEqual(dataFallback.blobCreated, false);
+assert.ok(dataFallback.url.startsWith("data:audio/wav;base64,"));
+
+console.log("MOBILE_WAV_AND_BLOB_OK");
+"""
+        out = _run_node(script, module=True)
+        self.assertIn("MOBILE_WAV_AND_BLOB_OK", out)
+
+    def test_mobile_standard_voice_priming_gesture_recovery_and_audio_el_fallback(self):
+        s = self.b1_text
+        g4 = s.find("function G4(O,o){")
+        self.assertGreater(g4, 0)
+        self.assertIn("_unlockStdAudioCtx();_bindStdGesture(!0);window.__owuiPrimeStdPlayback?.(e(V));", s[g4:])
+        self.assertIn('document.addEventListener("touchend",_onStdGesture,!0)', s[g4:])
+        self.assertIn('(_e&&_e.state!=="running"&&_e.state!=="closed")||(_pb&&_pb.state!=="running"&&_pb.state!=="closed")', s[g4:])
+        self.assertIn('(me()?.connected&&me()?.audioSuspended)?"Audio paused — click or tap to resume":', s[g4:])
+
+        script = f"""
+import assert from "node:assert/strict";
+globalThis.window = {{}};
+globalThis.CustomEvent = class CustomEvent {{}};
+globalThis.Blob = class MockBlob {{ constructor(parts, opts = {{}}) {{ this.parts = parts; this.type = opts.type || ""; }} }};
+let blobN = 0;
+globalThis.URL = {{ createObjectURL: () => `blob:std/${{++blobN}}`, revokeObjectURL: () => {{}} }};
+
+let createdPlayCtxs = [];
+class MockStdCtx {{
+  constructor(initialState = "suspended", sampleRate = 48000, failRate = null) {{
+    this.state = initialState;
+    this.sampleRate = sampleRate;
+    this.currentTime = 0;
+    this.destination = {{ kind: "dest" }};
+    this.resumeCalls = 0;
+    this.silentStarts = 0;
+    this.failRate = failRate;
+    createdPlayCtxs.push(this);
+  }}
+  resume() {{
+    this.resumeCalls += 1;
+    this.state = "running";
+    return Promise.resolve();
+  }}
+  createBuffer(ch, len, sr) {{
+    if (this.failRate && sr === this.failRate) throw new Error("Unsupported sampleRate " + sr);
+    return {{
+      sampleRate: sr,
+      duration: len / sr,
+      _d: new Float32Array(len),
+      copyToChannel(src) {{ this._d.set(src); }},
+      getChannelData() {{ return this._d; }},
+    }};
+  }}
+  createBufferSource() {{
+    const ctx = this;
+    return {{
+      playbackRate: {{ value: 1 }},
+      buffer: null,
+      connect() {{}},
+      disconnect() {{}},
+      start() {{ ctx.silentStarts += 1; }},
+      stop() {{}},
+    }};
+  }}
+  createGain() {{ return {{ connect() {{}}, disconnect() {{}} }}; }}
+  createAnalyser() {{ return {{ fftSize: 256, connect() {{}}, getFloatTimeDomainData() {{}} }}; }}
+}}
+
+globalThis.window.AudioContext = class extends MockStdCtx {{
+  constructor() {{ super("suspended", 48000, null); }}
+}};
+
+class MockDomAudio {{
+  constructor() {{
+    this.src = "";
+    this.muted = false;
+    this.paused = true;
+    this.currentTime = 0;
+    this.attrs = {{}};
+    this.plays = 0;
+  }}
+  setAttribute(k, v) {{ this.attrs[k] = v; }}
+  removeAttribute(k) {{ if (k === "src") this.src = ""; }}
+  play() {{ this.plays += 1; this.paused = false; return Promise.resolve(); }}
+  pause() {{ this.paused = true; }}
+}}
+
+{self.stage_j_js}
+
+// 1. Synchronous Start-tap priming unlocks dedicated playback ctx + <audio>
+const el = new MockDomAudio();
+const micCtx = new MockStdCtx("interrupted", 48000);
+const visCtx = new MockStdCtx("suspended", 48000);
+window.__owuiPrimeStdPlayback(el);
+const stdCtx = window.__owuiGetStdPlaybackCtx();
+assert.ok(stdCtx);
+assert.notStrictEqual(stdCtx, micCtx, "Playback context must be isolated from mic capture context");
+assert.ok(stdCtx.resumeCalls >= 1 && stdCtx.silentStarts >= 1);
+assert.strictEqual(el.attrs.playsinline, "");
+assert.strictEqual(el.attrs["webkit-playsinline"], "");
+assert.strictEqual(el.plays, 1);
+await Promise.resolve();
+assert.strictEqual(el.__owuiPrimed, true);
+assert.strictEqual(el.muted, false);
+assert.strictEqual(el.src, "");
+
+// 2. Gesture recovery resumes interrupted & suspended contexts
+stdCtx.state = "interrupted";
+const beforeStdResumes = stdCtx.resumeCalls;
+window.__owuiResumeStdMobileMedia(el, micCtx, visCtx);
+assert.strictEqual(stdCtx.state, "running");
+assert.ok(stdCtx.resumeCalls > beforeStdResumes);
+assert.strictEqual(micCtx.state, "running");
+assert.strictEqual(visCtx.state, "running");
+
+// 3. __owuiCreateNativeStreamPlayer single-chunk fallback when ctx stays suspended/interrupted
+const pcm = new Int16Array(2400).fill(1000);
+const b64 = Buffer.from(pcm.buffer).toString("base64");
+const suspendedCtx = new MockStdCtx("suspended", 48000);
+suspendedCtx.resume = () => Promise.resolve(); // stays suspended
+const fallbacks = [];
+const caps = [];
+const p1 = window.__owuiCreateNativeStreamPlayer({{
+  msgId: "m-susp",
+  getAudioCtx: () => suspendedCtx,
+  onCaption: c => caps.push(c),
+  onFallbackAudio: (url, txt, blobCreated, isFinal) => fallbacks.push({{ url, txt, blobCreated, isFinal }}),
+}});
+p1.pushAudio(b64, "pcm16", 24000, "Hello mobile.", "Hello mobile.");
+p1.markComplete("Hello mobile.");
+assert.strictEqual(fallbacks.length, 1);
+assert.strictEqual(fallbacks[0].blobCreated, true);
+assert.strictEqual(fallbacks[0].isFinal, true);
+assert.strictEqual(caps.length === 0 || caps[caps.length - 1] === "", true, "No stale live caption left when falling back");
+
+// 4. Multi-chunk 220ms watchdog switches to audioElMode while keeping player active for Chunk 2
+const interruptedCtx = new MockStdCtx("interrupted", 48000);
+interruptedCtx.resume = () => Promise.resolve(); // stays interrupted
+const origSetTimeout = globalThis.setTimeout;
+const timers = [];
+globalThis.setTimeout = (fn, ms) => {{ const id = timers.length + 1; timers.push({{ id, fn, ms }}); return id; }};
+const multiFallbacks = [];
+const p2 = window.__owuiCreateNativeStreamPlayer({{
+  msgId: "m-multi",
+  getAudioCtx: () => interruptedCtx,
+  onFallbackAudio: (url, txt, blobCreated, isFinal) => multiFallbacks.push({{ url, txt, blobCreated, isFinal }}),
+}});
+p2.pushAudio(b64, "pcm16", 24000, "First part. ", "First part. ");
+assert.strictEqual(timers.some(t => t.ms === 220), true, "Must arm 220ms mobile stall watchdog");
+for (const t of timers.filter(x => x.ms === 220)) t.fn();
+assert.strictEqual(multiFallbacks.length, 1);
+assert.strictEqual(multiFallbacks[0].isFinal, false);
+assert.strictEqual(p2.isSettled(), false, "Player must stay unsettled mid-stream in audioElMode so chunk 2 appends cleanly");
+p2.pushAudio(b64, "pcm16", 24000, "Second part.", "First part. Second part.");
+assert.strictEqual(multiFallbacks.length, 2, "Chunk 2 in audioElMode must emit immediately without 220ms stall");
+p2.markComplete("First part. Second part.");
+assert.strictEqual(p2.isSettled(), true);
+globalThis.setTimeout = origSetTimeout;
+
+// 5. createBuffer failure at 24kHz resamples cleanly to 48kHz without throwing
+const resampleCtx = new MockStdCtx("running", 48000, 24000);
+let played = false;
+const p3 = window.__owuiCreateNativeStreamPlayer({{
+  msgId: "m-resamp",
+  getAudioCtx: () => resampleCtx,
+  onPlaying: () => {{ played = true; }},
+}});
+p3.pushAudio(b64, "pcm16", 24000, "Resampled.", "Resampled.");
+assert.strictEqual(played, true);
+p3.stop("done");
+
+console.log("MOBILE_STD_VOICE_OK");
+"""
+        out = _run_node(script, module=True)
+        self.assertIn("MOBILE_STD_VOICE_OK", out)
+
+    def test_mobile_realtime_prewarm_reuses_context_and_recovers_interrupted_audio(self):
+        script = f"""
+import assert from "node:assert/strict";
+const docListeners = new Map();
+globalThis.document = {{
+  addEventListener: (t, fn, cap) => {{ (docListeners.get(t) || docListeners.set(t, []).get(t)).push({{ fn, cap }}); }},
+  removeEventListener: (t, fn) => {{
+    const arr = docListeners.get(t);
+    if (arr) docListeners.set(t, arr.filter(x => x.fn !== fn));
+  }},
+}};
+globalThis.window = {{}};
+globalThis.CustomEvent = class CustomEvent {{}};
+globalThis.location = {{ href: "http://localhost:3000/" }};
+Object.defineProperty(globalThis, "navigator", {{
+  value: {{
+    mediaDevices: {{
+      getUserMedia: async () => ({{ getTracks: () => [{{ stop() {{}} }}] }}),
+    }},
+  }},
+  configurable: true,
+}});
+let lastWs = null;
+globalThis.WebSocket = class MockWS {{
+  constructor(url) {{ this.url = String(url); lastWs = this; }}
+  send() {{}}
+  close() {{}}
+}};
+globalThis.AudioWorkletNode = class MockAWN {{
+  constructor() {{ this.port = {{ onmessage: null, postMessage() {{}}, close() {{}} }}; }}
+  connect() {{}}
+  disconnect() {{}}
+}};
+
+const builtCtxs = [];
+class MockWebkitCtx {{
+  constructor(opts = {{}}) {{
+    this.sampleRate = opts.sampleRate || 24000;
+    this.state = "suspended";
+    this.destination = {{}};
+    this.onstatechange = null;
+    this.resumeCount = 0;
+    this.hangResume = false;
+    this.silentCount = 0;
+    this.closed = false;
+    this.audioWorklet = {{ addModule: async () => {{}} }};
+    builtCtxs.push(this);
+  }}
+  resume() {{
+    this.resumeCount += 1;
+    if (this.hangResume) return new Promise(() => {{}});
+    this.state = "running";
+    this.onstatechange?.();
+    return Promise.resolve();
+  }}
+  createBuffer(ch, len, sr) {{
+    return {{ sampleRate: sr, getChannelData: () => new Float32Array(len) }};
+  }}
+  createBufferSource() {{
+    const self = this;
+    return {{ buffer: null, connect() {{}}, start() {{ self.silentCount += 1; }} }};
+  }}
+  createMediaStreamSource() {{
+    return {{ connect() {{}}, disconnect() {{}} }};
+  }}
+  close() {{
+    this.closed = true;
+    this.state = "closed";
+    return Promise.resolve();
+  }}
+}}
+// Test webkitAudioContext fallback (no standard AudioContext)
+globalThis.window.webkitAudioContext = MockWebkitCtx;
+
+{self.stage_j_js}
+const Tn = () => "call-mob";
+const Im = () => "completed";
+const B0 = "http://localhost:3000";
+{self.c2_js}
+
+let stateChanges = 0;
+const c2 = new C2({{
+  context: () => ({{ modelId: "qwen3-omni", voiceModel: "qwen3-omni", voice: "default" }}),
+  change: () => {{ stateChanges += 1; }},
+}});
+
+// 1. Tap Start synchronously pre-warms _prewarmedContext
+const pw = window.__owuiPrimeRealtimeAudio(c2);
+assert.ok(pw);
+assert.strictEqual(builtCtxs.length, 1);
+assert.strictEqual(pw.silentCount, 1);
+assert.strictEqual(c2._prewarmedContext, pw);
+
+// Make resume hang to prove C2.connect cannot deadlock after long readiness awaits
+pw.hangResume = true;
+pw.state = "suspended";
+window.__owuiWaitRealtimeModelReady = async () => ({{ voice_model_id: "qwen3-omni" }});
+const t0 = Date.now();
+await c2.connect("tok-1");
+assert.ok(Date.now() - t0 < 1500, "C2.connect must not hang on suspended resume()");
+assert.strictEqual(builtCtxs.length, 1, "C2.connect must reuse pre-warmed AudioContext");
+assert.strictEqual(c2.context, pw);
+assert.strictEqual(c2.audioSuspended, true);
+assert.ok((docListeners.get("touchend") || []).length >= 1, "Must bind mobile touchend recovery listener");
+
+// 2. User taps screen (touchend) -> resumes iOS interrupted/suspended AudioContext and clears audioSuspended
+pw.hangResume = false;
+pw.state = "interrupted";
+pw.onstatechange?.();
+assert.strictEqual(c2.audioSuspended, true);
+for (const l of [...(docListeners.get("touchend") || [])]) l.fn();
+assert.strictEqual(pw.state, "running");
+assert.strictEqual(c2.audioSuspended, false);
+
+// 3. Incoming response.output_audio.delta while suspended triggers resume()
+pw.state = "suspended";
+const beforeDeltaResume = pw.resumeCount;
+const pcm16 = Buffer.from(new Int16Array(480).fill(500).buffer).toString("base64");
+c2.event({{
+  type: "response.output_audio.delta",
+  response_id: "r1",
+  item_id: "i1",
+  content_index: 0,
+  delta: pcm16,
+}});
+assert.ok(pw.resumeCount > beforeDeltaResume);
+assert.strictEqual(c2.audioSuspended, false);
+
+// 4. Cleanup detaches mobile gesture listeners and clears audioSuspended
+c2.end();
+assert.strictEqual(c2.audioSuspended, false);
+assert.strictEqual(c2._rtGestureOff, null);
+assert.strictEqual((docListeners.get("touchend") || []).length, 0);
+
+console.log("MOBILE_REALTIME_OK");
+"""
+        out = _run_node(script, module=True)
+        self.assertIn("MOBILE_REALTIME_OK", out)
+
 
 if __name__ == "__main__":
     unittest.main()

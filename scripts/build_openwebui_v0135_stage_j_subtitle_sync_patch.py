@@ -304,19 +304,87 @@ STAGE_J_HELPER_JS = (
     + "st.role='Assistant';st.fullText=txt;st.idx=0;st.segs=segments;"
     + "capTEl.classList?.toggle?.('text-left',disp.length>85||disp.includes('\\n'));"
     + "if(capTEl.textContent!==disp){capTEl.textContent=disp;if(chg)capTEl.scrollTop=0}};"
-    # 4. Standard Voice Native Audio Out incremental streamer (SSE sync + gapless WebAudio player)
+    # 4. Mobile-safe WAV/PCM16 builder (RIFF header even on single-chunk pcm16 + Blob URL), media priming,
+    #    and Standard Voice Native Audio Out incremental streamer (SSE sync + gapless WebAudio + <audio> fallback)
     + "const _b64ToU8=b=>{"
     + "try{const bin=atob(String(b||''));const u8=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);return u8}catch{return new Uint8Array(0)}};"
+    + "const _u8ToB64=u8=>{let bin='';for(let i=0;i<u8.length;i+=8192)bin+=String.fromCharCode(...u8.subarray(i,i+8192));return btoa(bin)};"
+    + "const _isRiffWav=u8=>Boolean(u8&&u8.length>=44&&u8[0]===0x52&&u8[1]===0x49&&u8[2]===0x46&&u8[3]===0x46&&u8[8]===0x57&&u8[9]===0x41&&u8[10]===0x56&&u8[11]===0x45);"
+    + "const _writeRiffHeader=(dv,pcmLen,sr)=>{const ws=(o,t)=>{for(let i=0;i<t.length;i++)dv.setUint8(o+i,t.charCodeAt(i))};ws(0,'RIFF');dv.setUint32(4,36+pcmLen,!0);ws(8,'WAVE');ws(12,'fmt ');dv.setUint32(16,16,!0);dv.setUint16(20,1,!0);dv.setUint16(22,1,!0);dv.setUint32(24,sr,!0);dv.setUint32(28,sr*2,!0);dv.setUint16(32,2,!0);dv.setUint16(34,16,!0);ws(36,'data');dv.setUint32(40,pcmLen,!0)};"
+    + "const _extractPcmFromChunk=u8=>{"
+    + "if(!_isRiffWav(u8))return u8;"
+    + "const dv=new DataView(u8.buffer,u8.byteOffset,u8.byteLength);"
+    + "let pos=12;while(pos+8<=u8.length){const cid=String.fromCharCode(u8[pos],u8[pos+1],u8[pos+2],u8[pos+3]);const clen=dv.getUint32(pos+4,!0);if(cid==='data')return u8.subarray(pos+8,Math.min(u8.length,pos+8+clen));pos+=8+clen+(clen%2)}"
+    + "return u8.subarray(44)};"
+    + "const _buildWavPayload=aud=>{"
+    + "if(!aud||typeof aud!=='object')return null;"
+    + "const list=Array.isArray(aud.chunks)&&aud.chunks.length?aud.chunks:(aud.data?String(aud.data).split(',').filter(Boolean):[]);"
+    + "if(!list.length)return null;"
+    + "const fmt=String(aud.format||'wav').trim().toLowerCase();"
+    + "const sr=Math.max(8000,Number(aud.sample_rate)||24000);"
+    + "if(list.length===1){"
+    + "const u8=_b64ToU8(list[0]);if(!u8.length)return null;"
+    + "if(['mp3','opus','ogg','aac','flac','webm'].includes(fmt))return{bytes:u8,mime:fmt==='mp3'?'audio/mpeg':`audio/${fmt}`};"
+    + "if(_isRiffWav(u8))return{bytes:u8,mime:'audio/wav'};"
+    + "const out=new Uint8Array(44+u8.length);_writeRiffHeader(new DataView(out.buffer),u8.length,sr);out.set(u8,44);"
+    + "return{bytes:out,mime:'audio/wav'}}"
+    + "let hdr=null,pcmParts=[],totalLen=0;"
+    + "for(const item of list){const u8=_b64ToU8(item);if(!u8.length)continue;if(_isRiffWav(u8)){if(!hdr)hdr=u8.slice(0,44);const pl=_extractPcmFromChunk(u8);pcmParts.push(pl);totalLen+=pl.length}else{pcmParts.push(u8);totalLen+=u8.length}}"
+    + "if(!totalLen)return null;"
+    + "const out=new Uint8Array(44+totalLen);"
+    + "if(hdr)out.set(hdr,0);else _writeRiffHeader(new DataView(out.buffer),totalLen,sr);"
+    + "const dv=new DataView(out.buffer);dv.setUint32(4,36+totalLen,!0);dv.setUint32(40,totalLen,!0);"
+    + "let off=44;for(const pl of pcmParts){out.set(pl,off);off+=pl.length}"
+    + "return{bytes:out,mime:'audio/wav'}};"
+    + "window.__owuiBuildWavDataUri=aud=>{const res=_buildWavPayload(aud);if(!res)return'';return`data:${res.mime};base64,${_u8ToB64(res.bytes)}`};"
+    + "window.__owuiBuildWavPlaybackUrl=aud=>{"
+    + "const res=_buildWavPayload(aud);if(!res)return{url:'',blobCreated:!1};"
+    + "try{if(typeof Blob==='function'&&typeof URL!=='undefined'&&typeof URL.createObjectURL==='function'){"
+    + "return{url:URL.createObjectURL(new Blob([res.bytes],{type:res.mime})),blobCreated:!0}}}catch{}"
+    + "return{url:`data:${res.mime};base64,${_u8ToB64(res.bytes)}`,blobCreated:!1}};"
+    + "window.__owuiPlayNativeChatAudio=msgObj=>{try{if(!msgObj?.audio)return !1;"
+    + "const built=window.__owuiBuildWavPlaybackUrl(msgObj.audio);if(!built?.url)return !1;"
+    + "if(window.__owuiActiveNativeChatAudio){try{const prev=window.__owuiActiveNativeChatAudio;prev.pause();if(prev.__owuiBlobUrl&&typeof URL?.revokeObjectURL==='function')URL.revokeObjectURL(prev.__owuiBlobUrl)}catch{}}"
+    + "if(typeof Audio==='function'){const el=new Audio(built.url);try{el.setAttribute('playsinline','');el.setAttribute('webkit-playsinline','')}catch{};if(built.blobCreated)el.__owuiBlobUrl=built.url;"
+    + "const rev=()=>{if(el.__owuiBlobUrl){try{URL.revokeObjectURL(el.__owuiBlobUrl)}catch{}el.__owuiBlobUrl=''}};el.addEventListener?.('ended',rev,{once:!0});el.addEventListener?.('error',rev,{once:!0});"
+    + "window.__owuiActiveNativeChatAudio=el;el.play().catch(()=>{});return !0}if(built.blobCreated)try{URL.revokeObjectURL(built.url)}catch{}return !1}catch{return !1}};"
+    + "let _stdPlayCtx=null,_silentWavData='';"
+    + "const _getSilentWavUri=()=>{if(_silentWavData)return _silentWavData;const b=new Uint8Array(46);_writeRiffHeader(new DataView(b.buffer),2,22050);_silentWavData=`data:audio/wav;base64,${_u8ToB64(b)}`;return _silentWavData};"
+    + "const _primeCtxSilent=ctx=>{if(!ctx||ctx.state==='closed')return;try{if(ctx.state!=='running')ctx.resume?.().catch(()=>{})}catch{}"
+    + "try{if(typeof ctx.createBuffer==='function'&&typeof ctx.createBufferSource==='function'){const b=ctx.createBuffer(1,1,Math.max(22050,Math.min(48000,Number(ctx.sampleRate)||24000))),s=ctx.createBufferSource();s.buffer=b;s.connect(ctx.destination);s.start(0)}}catch{}};"
+    + "window.__owuiGetStdPlaybackCtx=()=>{try{const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return null;if(!_stdPlayCtx||_stdPlayCtx.state==='closed'){_stdPlayCtx=new AC()}return _stdPlayCtx}catch{return null}};"
+    + "window.__owuiPrimeStdPlayback=audioEl=>{"
+    + "const ctx=window.__owuiGetStdPlaybackCtx();_primeCtxSilent(ctx);"
+    + "if(audioEl){try{audioEl.setAttribute?.('playsinline','');audioEl.setAttribute?.('webkit-playsinline','')}catch{}"
+    + "try{if(audioEl.paused&&!audioEl.src){const su=_getSilentWavUri();audioEl.muted=!0;audioEl.src=su;const p=audioEl.play?.();if(p&&typeof p.then==='function'){p.then(()=>{if(audioEl.src===su){audioEl.pause();audioEl.currentTime=0;try{audioEl.removeAttribute?.('src');audioEl.src=''}catch{}audioEl.muted=!1;audioEl.__owuiPrimed=!0}}).catch(()=>{if(audioEl.src===su){try{audioEl.removeAttribute?.('src');audioEl.src=''}catch{}audioEl.muted=!1}})}}}catch{}}};"
+    + "window.__owuiResumeStdMobileMedia=(audioEl,micCtx,visCtx)=>{"
+    + "for(const c0 of[_stdPlayCtx,micCtx,visCtx]){if(c0&&c0.state!=='running'&&c0.state!=='closed'){_primeCtxSilent(c0)}}"
+    + "if(audioEl&&!audioEl.__owuiPrimed&&audioEl.paused&&!audioEl.src){window.__owuiPrimeStdPlayback(audioEl)}};"
+    + "window.__owuiPrimeRealtimeAudio=br=>{"
+    + "try{const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return null;"
+    + "let ctx=br?._prewarmedContext||br?.context||null;"
+    + "if(!ctx||ctx.state==='closed'){try{ctx=new AC({sampleRate:24e3})}catch{ctx=new AC()}}"
+    + "_primeCtxSilent(ctx);"
+    + "if(br)br._prewarmedContext=ctx;"
+    + "return ctx}catch{return null}};"
+    + "window.__owuiAttachRealtimeAudio=br=>{"
+    + "if(!br||!br.context)return;"
+    + "const syncSusp=()=>{const next=Boolean(br.context&&br.context.state!=='running');if(br.audioSuspended!==next){br.audioSuspended=next;try{br.options?.change?.()}catch{}}};"
+    + "try{br.context.onstatechange=()=>{syncSusp()}}catch{}"
+    + "syncSusp();"
+    + "try{br._rtGestureOff?.()}catch{}"
+    + "if(typeof document==='undefined')return;"
+    + "const onG=()=>{if(!br.context||br.context.state==='closed')return;if(br.context.state!=='running'){_primeCtxSilent(br.context);syncSusp()}};"
+    + "document.addEventListener('pointerdown',onG,!0);document.addEventListener('touchend',onG,!0);document.addEventListener('keydown',onG,!0);"
+    + "br._rtGestureOff=()=>{try{document.removeEventListener('pointerdown',onG,!0);document.removeEventListener('touchend',onG,!0);document.removeEventListener('keydown',onG,!0)}catch{}}};"
     + "const _decodePcm16F32=(b64,defaultSr=24000)=>{"
     + "const u8=_b64ToU8(b64);if(u8.length<2)return{f32:new Float32Array(0),sampleRate:defaultSr};"
     + "let pcm=u8,sr=Number(defaultSr)||24000;"
-    + "if(u8.length>=44&&u8[0]===0x52&&u8[1]===0x49&&u8[2]===0x46&&u8[3]===0x46&&u8[8]===0x57&&u8[9]===0x41&&u8[10]===0x56&&u8[11]===0x45){"
-    + "const dvH=new DataView(u8.buffer,u8.byteOffset,u8.byteLength);const parsedSr=dvH.getUint32(24,!0);if(parsedSr>=8000&&parsedSr<=192000)sr=parsedSr;"
-    + "let pos=12;while(pos+8<=u8.length){const cid=String.fromCharCode(u8[pos],u8[pos+1],u8[pos+2],u8[pos+3]);const clen=dvH.getUint32(pos+4,!0);if(cid==='data'){pcm=u8.subarray(pos+8,Math.min(u8.length,pos+8+clen));break}pos+=8+clen+(clen%2)}"
-    + "if(pcm===u8)pcm=u8.subarray(44)}"
+    + "if(_isRiffWav(u8)){const dvH=new DataView(u8.buffer,u8.byteOffset,u8.byteLength);const parsedSr=dvH.getUint32(24,!0);if(parsedSr>=8000&&parsedSr<=192000)sr=parsedSr;pcm=_extractPcmFromChunk(u8)}"
     + "const n=Math.floor(pcm.length/2);const f32=new Float32Array(n);const dv=new DataView(pcm.buffer,pcm.byteOffset,n*2);"
     + "for(let i=0;i<n;i++)f32[i]=dv.getInt16(i*2,!0)/32768;"
     + "return{f32,sampleRate:sr}};"
+    + "const _resampleF32=(src,inSr,outSr)=>{if(!outSr||inSr===outSr||src.length<2)return{data:src,rate:inSr};const ratio=inSr/outSr,len=Math.max(1,Math.floor(src.length/ratio)),out=new Float32Array(len);for(let i=0;i<len;i++){const pos=i*ratio,i0=Math.min(src.length-1,Math.floor(pos)),i1=Math.min(src.length-1,i0+1),frac=pos-i0;out[i]=src[i0]+(src[i1]-src[i0])*frac}return{data:out,rate:outSr}};"
     + "window.__owuiEmitNativeAudioSync=(msgObj,payload,ctx)=>{"
     + "if(!msgObj||!ctx||ctx.shared||!ctx.inCall||ctx.rtConnected)return !1;"
     + "if(!window.__owuiShouldUseVoiceNativeAudioOut?.(msgObj?.model,msgObj))return !1;"
@@ -337,13 +405,15 @@ STAGE_J_HELPER_JS = (
     + "return !1};"
     + "window.__owuiCreateNativeStreamPlayer=(opts={})=>{"
     + "const msgId=String(opts.msgId||'');const tl=window.__owuiCreateAudioCueTimeline();"
-    + "let stopped=!1,settled=!1,streamDone=!1,paused=!1,nextSec=0,totalSamples=0,sampleRate=24000,rafId=0,pollId=0;"
-    + "let segments=[];let activeNodes=[];let nodesEnded=0;let rawFallbackChunks=[];let analyser=null,gainNode=null,analyserData=null;"
+    + "let stopped=!1,settled=!1,streamDone=!1,paused=!1,audioElMode=!1,nextSec=0,totalSamples=0,sampleRate=24000,rafId=0,pollId=0,watchTimer=0,firstSchedWall=0,firstSchedCtxTime=0;"
+    + "let segments=[];let activeNodes=[];let nodesEnded=0;let backupChunks=[];let analyser=null,gainNode=null,analyserData=null;"
     + "let lastCap='';"
     + "const emitCap=tx=>{const c0=String(tx||'');if(c0!==lastCap){lastCap=c0;try{opts.onCaption?.(c0)}catch{}}};"
     + "const getRate=()=>{try{return Math.max(0.25,Math.min(4,Number(opts.getPlaybackRate?.()||1)))}catch{return 1}};"
+    + "const clearWatch=()=>{if(watchTimer){clearTimeout(watchTimer);watchTimer=0}};"
+    + "const cancelNodes=()=>{for(const n of activeNodes){try{n.onended=null;n.stop()}catch{}try{n.disconnect()}catch{}}activeNodes=[];try{gainNode?.disconnect()}catch{}gainNode=null;analyser=null;segments=[];nodesEnded=0};"
     + "const ensureGraph=ctx=>{"
-    + "if(!ctx||typeof ctx.createBuffer!=='function'||typeof ctx.createBufferSource!=='function')return !1;"
+    + "if(!ctx||ctx.state==='closed'||typeof ctx.createBuffer!=='function'||typeof ctx.createBufferSource!=='function')return !1;"
     + "if(!gainNode){try{gainNode=ctx.createGain();if(typeof ctx.createAnalyser==='function'){analyser=ctx.createAnalyser();analyser.fftSize=256;analyserData=new Float32Array(analyser.fftSize);gainNode.connect(analyser);analyser.connect(ctx.destination)}else{gainNode.connect(ctx.destination)}}catch{gainNode=null;analyser=null;return !1}}"
     + "return !0};"
     + "const computePlayedSamples=ctx=>{"
@@ -359,18 +429,35 @@ STAGE_J_HELPER_JS = (
     + "const buffering=Boolean(!streamDone&&totalSamples>0&&!active&&now>=lastEnd&&remaining===0);"
     + "return{played,remaining,buffering,active}};"
     + "const settle=(status='ended')=>{"
-    + "if(settled)return;settled=!0;"
+    + "if(settled)return;settled=!0;clearWatch();"
     + "if(rafId&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(rafId);"
     + "if(pollId){clearInterval(pollId);clearTimeout(pollId)}"
     + "rafId=0;pollId=0;"
     + "emitCap('');try{opts.onLevel?.(0,!1)}catch{}"
     + "try{opts.onEnded?.({status})}catch{}};"
+    + "const flushToAudioFallback=fullText=>{"
+    + "if(stopped||settled||!backupChunks.length)return !1;"
+    + "clearWatch();cancelNodes();audioElMode=!0;"
+    + "if(rafId&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(rafId);"
+    + "if(pollId){clearInterval(pollId);clearTimeout(pollId)}"
+    + "rafId=0;pollId=0;"
+    + "const items=backupChunks.splice(0,backupChunks.length);"
+    + "const built=window.__owuiBuildWavPlaybackUrl?.({chunks:items.map(c0=>c0.b64),format:'pcm16',sample_rate:items[0]?.sr||sampleRate});"
+    + "if(!built?.url)return !1;"
+    + "const clipText=fullText!==void 0?String(fullText):items.map(c0=>c0.text||'').join('');"
+    + "emitCap('');settled=Boolean(streamDone);"
+    + "opts.onFallbackAudio?.(built.url,clipText,Boolean(built.blobCreated),Boolean(streamDone));"
+    + "return !0};"
     + "const tick=()=>{"
-    + "if(stopped||settled)return;"
+    + "if(stopped||settled||audioElMode)return;"
     + "const ctx=opts.getAudioCtx?.()||null;"
-    + "if(!ctx){if(streamDone&&!rawFallbackChunks.length)settle('ended');return}"
-    + "if(paused||ctx.state==='suspended'){try{opts.onLevel?.(0,!1)}catch{}scheduleTick();return}"
+    + "if(!ctx){if(streamDone&&backupChunks.length){flushToAudioFallback();return}if(streamDone&&!backupChunks.length)settle('ended');return}"
+    + "if(paused||ctx.state!=='running'){"
+    + "try{opts.onLevel?.(0,!1)}catch{}"
+    + "if(ctx.state!=='running'&&!paused&&backupChunks.length&&firstSchedWall>0&&(Date.now()-firstSchedWall)>=220){if(flushToAudioFallback())return}"
+    + "scheduleTick();return}"
     + "const st=computePlayedSamples(ctx);"
+    + "if(st.played>256&&backupChunks.length&&streamDone){backupChunks.length=0}"
     + "const latSmp=Math.max(0,Math.round((Number(ctx.baseLatency||0)+Number(ctx.outputLatency||0))*sampleRate));"
     + "const effLat=Math.min(latSmp,Math.max(0,Math.floor(totalSamples*0.35)),Math.round(sampleRate*0.2));"
     + "const spkPlayed=st.played>effLat?(st.played-effLat):0;"
@@ -381,7 +468,7 @@ STAGE_J_HELPER_JS = (
     + "if(allPlayed){settle('ended');return}"
     + "scheduleTick()};"
     + "const scheduleTick=()=>{"
-    + "if(stopped||settled)return;"
+    + "if(stopped||settled||audioElMode)return;"
     + "if(typeof requestAnimationFrame==='function'){rafId=requestAnimationFrame(tick)}"
     + "else{pollId=setTimeout(tick,40)}};"
     + "const pushText=(deltaText,fullText)=>{"
@@ -395,12 +482,21 @@ STAGE_J_HELPER_JS = (
     + "if(!f32.length)return;"
     + "sampleRate=decSr;"
     + "tl.noteAudioDelta(msgId,f32.length,{sampleRate});"
+    + "if(audioElMode){"
+    + "const built=window.__owuiBuildWavPlaybackUrl?.({chunks:[String(b64Data)],format:'pcm16',sample_rate:sampleRate});"
+    + "if(built?.url)opts.onFallbackAudio?.(built.url,deltaText||fullText||'',Boolean(built.blobCreated),!1);"
+    + "return}"
+    + "backupChunks.push({b64:String(b64Data),sr:sampleRate,text:String(deltaText||'')});"
     + "const ctx=opts.getAudioCtx?.()||null;"
-    + "if(!ensureGraph(ctx)){rawFallbackChunks.push(b64Data);return}"
-    + "try{if(ctx.state==='suspended')ctx.resume?.().catch(()=>{})}catch{}"
-    + "const buf=ctx.createBuffer(1,f32.length,sampleRate);"
-    + "if(typeof buf.copyToChannel==='function')buf.copyToChannel(f32,0);"
-    + "else{const ch=buf.getChannelData(0);ch.set(f32)}"
+    + "if(!ensureGraph(ctx)){return}"
+    + "try{if(ctx.state!=='running')ctx.resume?.().catch(()=>{})}catch{}"
+    + "if(ctx.state!=='running'&&!firstSchedWall){firstSchedWall=Date.now();firstSchedCtxTime=Number(ctx.currentTime||0);if(!watchTimer){watchTimer=setTimeout(()=>{watchTimer=0;if(!stopped&&!settled&&!audioElMode&&ctx.state!=='running'&&backupChunks.length){flushToAudioFallback(fullText)}},220)}}"
+    + "if(ctx.state!=='running')return;"
+    + "clearWatch();if(!firstSchedWall){firstSchedWall=Date.now();firstSchedCtxTime=Number(ctx.currentTime||0)}"
+    + "let buf=null,bufF32=f32,bufSr=sampleRate;"
+    + "try{buf=ctx.createBuffer(1,bufF32.length,bufSr)}catch{try{const rs=_resampleF32(bufF32,bufSr,Number(ctx.sampleRate)||48000);buf=ctx.createBuffer(1,rs.data.length,rs.rate)}catch{flushToAudioFallback(fullText);return}}"
+    + "if(typeof buf.copyToChannel==='function')buf.copyToChannel(buf.length===bufF32.length?bufF32:_resampleF32(f32,sampleRate,buf.sampleRate).data,0);"
+    + "else{const ch=buf.getChannelData(0);ch.set(buf.length===bufF32.length?bufF32:_resampleF32(f32,sampleRate,buf.sampleRate).data)}"
     + "const src=ctx.createBufferSource();src.buffer=buf;"
     + "const rate=getRate();if(src.playbackRate)src.playbackRate.value=rate;"
     + "src.connect(gainNode);"
@@ -420,20 +516,18 @@ STAGE_J_HELPER_JS = (
     + "if(stopped)return;"
     + "if(fullText!==void 0)tl.noteTextDelta(msgId,'',{fullText,sampleRate});"
     + "tl.markDone(msgId);streamDone=!0;"
-    + "if(rawFallbackChunks.length){"
-    + "try{const uri=window.__owuiBuildWavDataUri?.({chunks:rawFallbackChunks,format:'wav',sample_rate:sampleRate});if(uri){settled=!0;if(rafId&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(rafId);if(pollId){clearInterval(pollId);clearTimeout(pollId)}rafId=0;pollId=0;emitCap('');opts.onFallbackAudio?.(uri,fullText);rawFallbackChunks=[];return}}catch{}}"
     + "const ctx=opts.getAudioCtx?.()||null;"
+    + "const ctxStalled=Boolean(!ctx||ctx.state!=='running'||!segments.length||(firstSchedWall&&Date.now()-firstSchedWall>=250&&Number(ctx.currentTime||0)<=firstSchedCtxTime&&!paused));"
+    + "if(audioElMode){settled=!0;return}"
+    + "if(backupChunks.length&&ctxStalled){if(flushToAudioFallback(fullText))return}"
     + "if(!segments.length||!ctx||(streamDone&&segments.length&&Number(ctx.currentTime||0)>=segments[segments.length-1].endSec)){tick()}else if(!rafId&&!pollId){scheduleTick()}};"
     + "const pause=()=>{paused=!0;const ctx=opts.getAudioCtx?.();try{ctx?.suspend?.()}catch{}};"
     + "const resume=()=>{paused=!1;const ctx=opts.getAudioCtx?.();try{ctx?.resume?.()}catch{};scheduleTick()};"
     + "const stop=(reason='interrupted')=>{"
-    + "if(stopped)return;stopped=!0;"
-    + "for(const n of activeNodes){try{n.onended=null;n.stop()}catch{}try{n.disconnect()}catch{}}"
-    + "activeNodes=[];"
-    + "try{gainNode?.disconnect()}catch{}"
+    + "if(stopped)return;stopped=!0;clearWatch();cancelNodes();backupChunks=[];"
     + "tl.interruptKey(msgId);"
     + "settle(reason)};"
-    + "return{msgId,pushText,pushAudio,markComplete,pause,resume,stop,isSettled:()=>settled,getState:()=>({totalSamples,streamDone,paused,settled,stopped})}};"
+    + "return{msgId,pushText,pushAudio,markComplete,pause,resume,stop,isSettled:()=>settled,getState:()=>({totalSamples,streamDone,paused,settled,stopped,audioElMode})}};"
     + "})();"
 )
 
@@ -549,11 +643,11 @@ def apply_stage_j_subtitle_sync_patch(content: str) -> str:
         "Resampler worklet playback message includes paused/rendered/activeKey",
     )
 
-    # 4. C2 constructor fields, audio-synced caption helper, audioEvent, event, stopSpeaking, cleanup
+    # 4. C2 constructor fields, mobile AudioContext lifecycle, audio-synced caption helper, audioEvent, event, stopSpeaking, cleanup
     content = _replace_once(
         content,
         "clearId=0;sentSamples=0;clears=new Map;",
-        "clearId=0;sentSamples=0;clears=new Map;_rtCapSync=null;_rtPaused=!1;_rtRendered=[];_rtActiveKey=\"\";_rtItemOrder=[];"
+        "clearId=0;sentSamples=0;clears=new Map;audioSuspended=!1;_prewarmedContext=null;_rtGestureOff=null;_rtCapSync=null;_rtPaused=!1;_rtRendered=[];_rtActiveKey=\"\";_rtItemOrder=[];"
         "_ensureRtCap(){return this._rtCapSync||(this._rtCapSync=window.__owuiCreateAudioCueTimeline?.()||null)}"
         "_syncRealtimeCaptions(o){"
         "if(this.clears.size>0)return!1;"
@@ -602,7 +696,7 @@ def apply_stage_j_subtitle_sync_patch(content: str) -> str:
     content = _replace_once(
         content,
         "this.responses.get(o.response_id)?.audio.set(`${o.item_id}:${o.content_index}`,{item_id:o.item_id,content_index:o.content_index}),this.sentSamples+=w.length,this.speakingResponses.add(o.response_id),this.speaking=!0,this.audio?.port.postMessage({type:\"audio\",samples:w,response_id:o.response_id,item_id:o.item_id,content_index:o.content_index},[w.buffer])",
-        "const _ciA=o.content_index??0,_ckA=`${o.response_id}:${o.item_id}:${_ciA}`;this._rtItemOrder.includes(_ckA)||this._rtItemOrder.push(_ckA);this._ensureRtCap()?.noteAudioDelta(_ckA,w.length,{responseId:o.response_id,itemId:o.item_id,contentIndex:_ciA,sampleRate:24e3});this.responses.get(o.response_id)?.audio.set(`${o.item_id}:${_ciA}`,{item_id:o.item_id,content_index:_ciA}),this.sentSamples+=w.length,this.speakingResponses.add(o.response_id),this.speaking=!0,this.audio?.port.postMessage({type:\"audio\",samples:w,response_id:o.response_id,item_id:o.item_id,content_index:_ciA},[w.buffer])",
+        "const _ciA=o.content_index??0,_ckA=`${o.response_id}:${o.item_id}:${_ciA}`;this.context&&this.context.state!==\"running\"&&this.context.state!==\"closed\"&&this.context.resume?.().catch(()=>{});this._rtItemOrder.includes(_ckA)||this._rtItemOrder.push(_ckA);this._ensureRtCap()?.noteAudioDelta(_ckA,w.length,{responseId:o.response_id,itemId:o.item_id,contentIndex:_ciA,sampleRate:24e3});this.responses.get(o.response_id)?.audio.set(`${o.item_id}:${_ciA}`,{item_id:o.item_id,content_index:_ciA}),this.sentSamples+=w.length,this.speakingResponses.add(o.response_id),this.speaking=!0,this.audio?.port.postMessage({type:\"audio\",samples:w,response_id:o.response_id,item_id:o.item_id,content_index:_ciA},[w.buffer])",
         "C2 response.output_audio.delta feeds audio timeline",
     )
 
@@ -636,9 +730,44 @@ def apply_stage_j_subtitle_sync_patch(content: str) -> str:
 
     content = _replace_once(
         content,
-        "this.clearId=0}",
-        "this.clearId=0,this._rtCapSync=null,this._rtPaused=!1,this._rtRendered=[],this._rtActiveKey=\"\",this._rtItemOrder=[],this.captionRole=\"\",this.captionText=\"\"}",
-        "C2 _cleanupResources clears caption state",
+        "try{this.context=new AudioContext({sampleRate:24e3})}catch{this.context=new AudioContext}if(!this.context?.audioWorklet)throw new Error(\"This browser cannot use AudioWorklet audio. Use Standard call mode.\");await this.context.resume();",
+        "const _RtAC=window.AudioContext||window.webkitAudioContext;"
+        "if(this._prewarmedContext&&this._prewarmedContext.state!==\"closed\"){this.context=this._prewarmedContext;this._prewarmedContext=null}"
+        "else{try{this.context=new _RtAC({sampleRate:24e3})}catch{this.context=new _RtAC}}"
+        "if(!this.context?.audioWorklet)throw new Error(\"This browser cannot use AudioWorklet audio. Use Standard call mode.\");"
+        "await Promise.race([Promise.resolve(this.context.resume?.()).catch(()=>{}),new Promise(rs=>setTimeout(rs,250))]);"
+        "window.__owuiAttachRealtimeAudio?.(this);",
+        "C2 connect reuses prewarmed mobile AudioContext without hanging and attaches resume lifecycle",
+    )
+
+    content = _replace_once(
+        content,
+        "this.audio=new AudioWorkletNode(this.context,\"realtime-audio\",{outputChannelCount:[1]}),this.source=this.context.createMediaStreamSource(c),this.source.connect(this.audio),this.audio.connect(this.context.destination),",
+        "this.context.state!==\"running\"&&this.context.resume?.().catch(()=>{});"
+        "this.audio=new AudioWorkletNode(this.context,\"realtime-audio\",{outputChannelCount:[1]}),this.source=this.context.createMediaStreamSource(c),this.source.connect(this.audio),this.audio.connect(this.context.destination),"
+        "this.context.state!==\"running\"&&this.context.resume?.().catch(()=>{});",
+        "C2 connect resumes AudioContext after getUserMedia and worklet destination connect on mobile",
+    )
+
+    content = _replace_once(
+        content,
+        "this.clears.clear(),this.clearId=0}",
+        "this.clears.clear();try{this._rtGestureOff?.()}catch{}this._rtGestureOff=null;try{this._prewarmedContext&&this._prewarmedContext.state!==\"closed\"&&this._prewarmedContext.close().catch(()=>{})}catch{}this._prewarmedContext=null;this.audioSuspended=!1;this.clearId=0,this._rtCapSync=null,this._rtPaused=!1,this._rtRendered=[],this._rtActiveKey=\"\",this._rtItemOrder=[],this.captionRole=\"\",this.captionText=\"\"}",
+        "C2 _cleanupResources clears caption state and mobile gesture listener",
+    )
+
+    content = _replace_once(
+        content,
+        "const _startRtVoice=async()=>{const br=E();if(!br||br.connected||br.connecting||br.reconnecting||br.llmBusy||br.llmChecking)return;",
+        "const _startRtVoice=async()=>{const br=E();if(!br||br.connected||br.connecting||br.reconnecting||br.llmBusy||br.llmChecking)return;window.__owuiPrimeRealtimeAudio?.(br);",
+        "a3 _startRtVoice synchronously primes AudioContext on Start tap for mobile",
+    )
+
+    content = _replace_once(
+        content,
+        "const _stopRtVoice=()=>{++_rtLlmEp;window.__owuiRealtimeActiveFlag=!1;const br=E();r(_rtLlmBusy,!1);if(br){br.llmBusy=!1;br.llmChecking=!1;br.end()}",
+        "const _stopRtVoice=()=>{++_rtLlmEp;window.__owuiRealtimeActiveFlag=!1;const br=E();r(_rtLlmBusy,!1);if(br){try{br._prewarmedContext&&br._prewarmedContext.state!==\"closed\"&&br._prewarmedContext.close().catch(()=>{})}catch{}br._prewarmedContext=null;br.llmBusy=!1;br.llmChecking=!1;br.end()}",
+        "a3 _stopRtVoice closes unused _prewarmedContext cleanly",
     )
 
     # 5. Chat zr Native Audio Out incremental streaming hook
@@ -652,6 +781,41 @@ def apply_stage_j_subtitle_sync_patch(content: str) -> str:
     )
 
     # 6. G4 Standard Voice: native stream player, audio-first waiting/boundary tracking, clean completion clearing
+    content = _replace_once(
+        content,
+        "_syncAcSusp=()=>{const s0=Boolean(_e&&_e.state===\"suspended\");if(e(_acSusp)!==s0)r(_acSusp,s0);return s0},",
+        "_syncAcSusp=()=>{const _pb=window.__owuiGetStdPlaybackCtx?.();const s0=Boolean((_e&&_e.state!==\"running\"&&_e.state!==\"closed\")||(_pb&&_pb.state!==\"running\"&&_pb.state!==\"closed\"));if(e(_acSusp)!==s0)r(_acSusp,s0);return s0},",
+        "G4 _syncAcSusp detects suspended and mobile interrupted AudioContext states",
+    )
+
+    content = _replace_once(
+        content,
+        "_onStdGesture=()=>{try{if(!e(_voiceRunning))return;_e&&_e.state===\"suspended\"&&_e.resume().then(()=>_syncAcSusp()).catch(()=>{});ae&&ae.state===\"suspended\"&&ae.resume().catch(()=>{})}catch{}},",
+        "_onStdGesture=()=>{try{if(!e(_voiceRunning))return;window.__owuiResumeStdMobileMedia?.(typeof V!==\"undefined\"?e(V):null,_e,typeof ae!==\"undefined\"?ae:null);_e&&_e.state!==\"running\"&&_e.state!==\"closed\"&&_e.resume().then(()=>_syncAcSusp()).catch(()=>{});ae&&ae.state!==\"running\"&&ae.state!==\"closed\"&&ae.resume().catch(()=>{});_syncAcSusp()}catch{}},",
+        "G4 _onStdGesture resumes mobile capture, playback, visualizer AudioContexts and <audio>",
+    )
+
+    content = _replace_once(
+        content,
+        "_bindStdGesture=on=>{try{if(typeof document===\"undefined\")return;document.removeEventListener(\"pointerdown\",_onStdGesture,!0);document.removeEventListener(\"keydown\",_onStdGesture,!0);if(on){document.addEventListener(\"pointerdown\",_onStdGesture,!0);document.addEventListener(\"keydown\",_onStdGesture,!0)}}catch{}},",
+        "_bindStdGesture=on=>{try{if(typeof document===\"undefined\")return;document.removeEventListener(\"pointerdown\",_onStdGesture,!0);document.removeEventListener(\"touchend\",_onStdGesture,!0);document.removeEventListener(\"keydown\",_onStdGesture,!0);if(on){document.addEventListener(\"pointerdown\",_onStdGesture,!0);document.addEventListener(\"touchend\",_onStdGesture,!0);document.addEventListener(\"keydown\",_onStdGesture,!0)}}catch{}},",
+        "G4 _bindStdGesture listens for mobile touchend in addition to pointerdown/keydown",
+    )
+
+    content = _replace_once(
+        content,
+        "_unlockStdAudioCtx();_bindStdGesture(!0);",
+        "_unlockStdAudioCtx();_bindStdGesture(!0);window.__owuiPrimeStdPlayback?.(e(V));",
+        "G4 _toggleStdVoice synchronously primes dedicated playback AudioContext and <audio> on tap",
+    )
+
+    content = _replace_once(
+        content,
+        "e(_voiceRunning)?(e(_acSusp)?\"Mic paused — click or tap to resume\":(E(),t(()=>E().t(\"Listening...\")))):",
+        "(me()?.connected&&me()?.audioSuspended)?\"Audio paused — click or tap to resume\":e(_voiceRunning)?(e(_acSusp)?\"Mic paused — click or tap to resume\":(E(),t(()=>E().t(\"Listening...\")))):",
+        "G4 status banner surfaces mobile Realtime audioSuspended tap-to-resume prompt",
+    )
+
     content = _replace_once(
         content,
         "const _hasActiveTtsFor=mid=>Boolean(mid&&(_ttsPlayingMsg===mid||(_playCtrl&&!_playCtrl.settled&&(!_playCtrl.msgId||_playCtrl.msgId===mid))||(pe[mid]&&pe[mid].some(r0=>!r0.cancelled&&r0.status!==\"failed\"&&r0.status!==\"cancelled\"))||_ttsPendingSynth.some(j0=>j0.msgId===mid&&!j0.rec.cancelled)||[..._ttsInFlight].some(k0=>k0.startsWith(`${mid}:`))))",
@@ -717,12 +881,12 @@ def apply_stage_j_subtitle_sync_patch(content: str) -> str:
         "if(_natPlayCtrl){try{_natPlayCtrl.stop(\"replaced\")}catch{}_natPlayCtrl=null}"
         "const np=window.__owuiCreateNativeStreamPlayer?.({"
         "msgId:xt,"
-        "getAudioCtx:()=>_unlockStdAudioCtx(),"
+        "getAudioCtx:()=>window.__owuiGetStdPlaybackCtx?.()||_unlockStdAudioCtx(),"
         "getPlaybackRate:()=>c()?.audio?.tts?.playbackRate??1,"
         "onPlaying:()=>{if(Fe===xt){r(_srvBusy,!1);r(fe,!0);r(_hasSpoken,!0);_ttsPlayingMsg=xt;try{r(oe,!0)}catch{}}},"
         "onLevel:(rms,act)=>{if(Fe===xt){try{r(oe,Boolean(act));r(X,act?rms:0)}catch{}}},"
         "onCaption:sg=>{if(Fe===xt){if(sg)_setCap(\"Assistant\",sg);else if(e(_capRole)===\"Assistant\")_setCap(\"\",\"\")}},"
-        "onFallbackAudio:(uri,fullText)=>{if(Fe===xt&&_ttsUserAbortedMsg!==xt&&e(_voiceRunning)){const mm=_ttsMsgMeta[xt]||(_ttsMsgMeta[xt]={epoch:++_ttsEpoch,nextIdx:0,completed:0,failedIndices:[]});const q0=pe[xt]=_ttsQueues[xt]=[];const idx=mm.nextIdx++;q0.push({key:`${xt}:${idx}`,msgId:xt,epoch:mm.epoch,idx,text:String(fullText??\"\"),status:\"ready\",attempts:1,audioUrl:uri,blobCreated:!1,emoji:null,abortCtrl:null,cancelled:!1});st[xt]=!0;r(fe,!0),r(_hasSpoken,!0);if(_ttsLoopActive!==xt)Xe(xt,Me.signal)}},"
+        "onFallbackAudio:(uri,fullText,blobCreated,isFinal)=>{if(Fe===xt&&_ttsUserAbortedMsg!==xt&&e(_voiceRunning)){const mm=_ttsMsgMeta[xt]||(_ttsMsgMeta[xt]={epoch:++_ttsEpoch,nextIdx:0,completed:0,failedIndices:[]});const q0=pe[xt]??(pe[xt]=_ttsQueues[xt]=[]);const idx=mm.nextIdx++;q0.push({key:`${xt}:${idx}`,msgId:xt,epoch:mm.epoch,idx,text:String(fullText??\"\"),status:\"ready\",attempts:1,audioUrl:uri,blobCreated:Boolean(blobCreated),emoji:null,abortCtrl:null,cancelled:!1});if(isFinal)st[xt]=!0;r(fe,!0),r(_hasSpoken,!0);if(_ttsLoopActive!==xt)Xe(xt,Me.signal)}},"
         "onEnded:()=>{if(_natPlayCtrl===np)_natPlayCtrl=null;if(_ttsPlayingMsg===xt)_ttsPlayingMsg=\"\";try{Le()}catch{};if(Fe===xt){e(_capRole)===\"Assistant\"&&_setCap(\"\",\"\");if(!_hasActiveTtsFor(xt)&&_ttsLoopActive!==xt&&!_auCur()){r(fe,!1)}_syncDbg();_maybeTriggerAskUserAfterPlayback()}}"
         "})||null;"
         "_natPlayCtrl=np;return np},"
@@ -735,8 +899,15 @@ def apply_stage_j_subtitle_sync_patch(content: str) -> str:
     content = _replace_once(
         content,
         "if(aud0&&xt&&Fe===xt&&_ttsUserAbortedMsg!==xt&&e(_voiceRunning)){const _nUri=window.__owuiBuildWavDataUri?.(aud0);",
-        "if(aud0&&xt&&Fe===xt&&_ttsUserAbortedMsg!==xt&&e(_voiceRunning)){if((aud0.__owuiNativeStreamed||_natStreamedIds.has(xt))&&_natPlayCtrl&&_natPlayCtrl.msgId===xt&&!_natPlayCtrl.isSettled()){_natPlayCtrl.markComplete(ctTxt);st[xt]=!0;_syncDbg();return}if(aud0.__owuiNativeStreamed||_natStreamedIds.has(xt)){_natStreamedIds.delete(xt);st[xt]=!0;r(fe,!1);_syncDbg();return}const _nUri=window.__owuiBuildWavDataUri?.(aud0);",
-        "G4 Je finalizes active native stream player without duplicate monolithic WAV playback",
+        "if(aud0&&xt&&Fe===xt&&_ttsUserAbortedMsg!==xt&&e(_voiceRunning)){if((aud0.__owuiNativeStreamed||_natStreamedIds.has(xt))&&_natPlayCtrl&&_natPlayCtrl.msgId===xt&&(!_natPlayCtrl.isSettled()||_natPlayCtrl.getState?.().audioElMode)){_natPlayCtrl.markComplete(ctTxt);st[xt]=!0;_syncDbg();return}if(aud0.__owuiNativeStreamed||_natStreamedIds.has(xt)){_natStreamedIds.delete(xt);st[xt]=!0;if(!_hasActiveTtsFor(xt)&&_ttsLoopActive!==xt)r(fe,!1);_syncDbg();return}const _nBuilt=window.__owuiBuildWavPlaybackUrl?.(aud0),_nUri=_nBuilt?.url||window.__owuiBuildWavDataUri?.(aud0);",
+        "G4 Je finalizes active native stream player / fallback audio and uses Blob WAV URL",
+    )
+
+    content = _replace_once(
+        content,
+        "q0.push({key:`${xt}:${idx}`,msgId:xt,epoch:mm.epoch,idx,text:String(ctTxt??\"\"),status:\"ready\",attempts:1,audioUrl:_nUri,blobCreated:!1,emoji:null,abortCtrl:null,cancelled:!1});",
+        "q0.push({key:`${xt}:${idx}`,msgId:xt,epoch:mm.epoch,idx,text:String(ctTxt??\"\"),status:\"ready\",attempts:1,audioUrl:_nUri,blobCreated:Boolean(_nBuilt?.blobCreated),emoji:null,abortCtrl:null,cancelled:!1});",
+        "G4 Je tracks blobCreated on WAV fallback URL for clean revocation",
     )
 
     content = _replace_once(
