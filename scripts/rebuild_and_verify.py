@@ -37,6 +37,7 @@ B1_PIPELINE: tuple[tuple[str, str, str], ...] = (
     ("build_openwebui_v0135_voice_llm_readiness_patch.py", "apply_voice_llm_readiness_patch", "B1EqPYAs.js"),
     ("build_openwebui_v0135_native_audio_out_patch.py", "apply_native_audio_out_patch", "B1EqPYAs.js"),
     ("build_openwebui_v0135_stage_e_native_and_voice_patch.py", "apply_stage_e_native_and_voice_patch", "B1EqPYAs.js"),
+    ("build_openwebui_v0135_stage_j_subtitle_sync_patch.py", "apply_stage_j_subtitle_sync_patch", "B1EqPYAs.js"),
 )
 
 TTS_BUILDER = ("build_openwebui_v0135_tts_sanitizer_patch.py", "apply_tts_sanitizer_patch", "CaoI0pp2.js")
