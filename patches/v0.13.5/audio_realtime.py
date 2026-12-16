@@ -718,6 +718,208 @@ async def _resolve_shared_gateway_http_config(request: Optional[Any] = None, con
     return gw
 
 
+def _match_openwebui_model_to_gateway_id(ow_id: str, gw_id: str, *, owned_by: str = '') -> bool:
+    ow_low = str(ow_id or '').strip().lower()
+    gw_low = str(gw_id or '').strip().lower()
+    if not ow_low or not gw_low:
+        return False
+    if ow_low.startswith('agent:') or str(owned_by or '').strip().lower() == 'machine':
+        return False
+    return ow_low == gw_low or ow_low.endswith(f'.{gw_low}') or ow_low.endswith(f'/{gw_low}')
+
+
+def _preset_base_model_id(row: dict) -> str:
+    info = row.get('info') if isinstance(row.get('info'), dict) else {}
+    base_id = row.get('base_model_id') or (info.get('base_model_id') if isinstance(info, dict) else None)
+    return str(base_id or '').strip()
+
+
+def _is_hidden_model_row(row: dict) -> bool:
+    info = row.get('info') if isinstance(row.get('info'), dict) else {}
+    meta = info.get('meta') if isinstance(info, dict) and isinstance(info.get('meta'), dict) else {}
+    return bool(meta.get('hidden'))
+
+
+async def _resolve_user_voice_model_access(request: Any, user: Any) -> Optional[dict]:
+    """Resolve Open WebUI's active + RBAC-filtered models for `user`, matching `/api/models`."""
+    if user is None or request is None:
+        return None
+    ow_models_mod = sys.modules.get('open_webui.utils.models')
+    get_all_fn = getattr(ow_models_mod, 'get_all_models', None) or get_all_models
+    get_filtered_fn = getattr(ow_models_mod, 'get_filtered_models', None)
+    if get_filtered_fn is None:
+        try:
+            from open_webui.utils.models import get_filtered_models as _gfm
+            get_filtered_fn = _gfm
+        except Exception:
+            get_filtered_fn = None
+
+    all_models = await get_all_fn(request, refresh=False, user=user)
+    non_filter = [
+        m
+        for m in (all_models or [])
+        if isinstance(m, dict)
+        and m.get('id')
+        and not (
+            'pipeline' in m
+            and isinstance(m.get('pipeline'), dict)
+            and m['pipeline'].get('type') == 'filter'
+        )
+    ]
+    deduped = list({m['id']: m for m in non_filter}.values())
+    filtered = await get_filtered_fn(deduped, user) if callable(get_filtered_fn) else deduped
+    access_rows = [m for m in (filtered or []) if isinstance(m, dict) and m.get('id')]
+    visible_rows = [m for m in access_rows if not _is_hidden_model_row(m)]
+    return {
+        'user': user,
+        'access_rows': access_rows,
+        'visible_rows': visible_rows,
+    }
+
+
+def _resolve_gateway_id_in_user_rows(
+    selector: str,
+    rows: list[dict],
+    access_rows: list[dict],
+    user: Any = None,
+) -> Optional[str]:
+    """Return canonical gateway model ID if `selector` is accessible/visible inside `rows`."""
+    want = str(selector or '').strip()
+    if not want:
+        return None
+    is_admin_bypass = bool(
+        BYPASS_MODEL_ACCESS_CONTROL
+        or (str(getattr(user, 'role', '') or '').lower() == 'admin' and BYPASS_ADMIN_ACCESS_CONTROL)
+    )
+    # 1. Direct match on row id or provider-prefixed row id
+    for row in rows:
+        ow_id = str(row.get('id') or '').strip()
+        owned_by = str(row.get('owned_by') or '')
+        if _match_openwebui_model_to_gateway_id(ow_id, want, owned_by=owned_by):
+            base_id = _preset_base_model_id(row)
+            if not base_id or is_admin_bypass or any(
+                _match_openwebui_model_to_gateway_id(str(ar.get('id') or ''), base_id, owned_by=str(ar.get('owned_by') or ''))
+                for ar in access_rows
+            ):
+                return base_id or want
+    # 2. Custom preset row whose base_model_id matches `want` (only when base model is also accessible)
+    for row in rows:
+        base_id = _preset_base_model_id(row)
+        if not base_id:
+            continue
+        if _match_openwebui_model_to_gateway_id(base_id, want):
+            if is_admin_bypass or any(
+                _match_openwebui_model_to_gateway_id(str(ar.get('id') or ''), base_id, owned_by=str(ar.get('owned_by') or ''))
+                for ar in access_rows
+            ):
+                return want
+    # 3. Caller passed a custom preset ID -> map to its base_model_id if accessible
+    want_low = want.lower()
+    for row in rows:
+        ow_id = str(row.get('id') or '').strip()
+        if ow_id.lower() != want_low:
+            continue
+        base_id = _preset_base_model_id(row)
+        if not base_id:
+            return want
+        if is_admin_bypass or any(
+            _match_openwebui_model_to_gateway_id(str(ar.get('id') or ''), base_id, owned_by=str(ar.get('owned_by') or ''))
+            for ar in access_rows
+        ):
+            return base_id
+    return None
+
+
+def _apply_user_access_to_readiness_payload(
+    data: dict,
+    access: dict,
+    *,
+    requested_model: Optional[str] = None,
+) -> dict:
+    user = access.get('user')
+    access_rows = access.get('access_rows') or []
+    visible_rows = access.get('visible_rows') or []
+
+    raw_eligible = data.get('eligible_models')
+    filtered_eligible = []
+    if isinstance(raw_eligible, list):
+        for item in raw_eligible:
+            if not isinstance(item, dict):
+                continue
+            eid = str(item.get('id') or '').strip()
+            if eid and _resolve_gateway_id_in_user_rows(eid, visible_rows, access_rows, user=user):
+                filtered_eligible.append(item)
+    data['eligible_models'] = filtered_eligible
+    visible_ids_low = {str(item.get('id') or '').strip().lower() for item in filtered_eligible}
+
+    raw_active = str(data.get('active_model') or '').strip()
+    active_access_ok = bool(
+        raw_active and _resolve_gateway_id_in_user_rows(raw_active, access_rows, access_rows, user=user)
+    )
+    active_visible_ok = bool(raw_active and raw_active.lower() in visible_ids_low)
+    if raw_active and not active_access_ok:
+        data['active_model'] = None
+        data['resident'] = {
+            'model': None,
+            'canonical_model': None,
+            'engine': None,
+            'is_eligible_text_llm': False,
+        }
+
+    raw_transition = str(data.get('transition_target_model') or '').strip()
+    if raw_transition and not _resolve_gateway_id_in_user_rows(raw_transition, access_rows, access_rows, user=user):
+        data['transition_target_model'] = None
+
+    req_clean = str(requested_model or '').strip()
+    req_access_ok = True
+    if req_clean:
+        req_access_ok = bool(
+            _resolve_gateway_id_in_user_rows(req_clean, access_rows, access_rows, user=user)
+        )
+        if not req_access_ok:
+            data['selected_model'] = None
+            data['ready'] = False
+            data['loading'] = False
+            data['switch_required'] = False
+            data['load_required'] = False
+            data['status'] = 'model_access_denied'
+            data['progress'] = {
+                'stage': 'forbidden',
+                'message': 'You do not have access to the selected model.',
+            }
+            return data
+
+    cur_sel = str(data.get('selected_model') or '').strip()
+    if cur_sel and not _resolve_gateway_id_in_user_rows(cur_sel, access_rows, access_rows, user=user):
+        data['selected_model'] = None
+
+    if not filtered_eligible:
+        data['ready'] = False
+        data['loading'] = False
+        data['selected_model'] = None
+        data['switch_required'] = False
+        data['load_required'] = False
+        data['status'] = 'no_accessible_models'
+        data['progress'] = {
+            'stage': 'unavailable',
+            'message': 'No voice-eligible models are available to your account.',
+        }
+    elif raw_active and not active_visible_ok and not (
+        req_clean and req_access_ok and req_clean.lower() == raw_active.lower()
+    ):
+        data['ready'] = False
+        if not data.get('transition_target_model'):
+            data['loading'] = False
+        data['switch_required'] = True
+        data['load_required'] = True
+        data['status'] = 'selection_required'
+        data['progress'] = {
+            'stage': 'selection_required',
+            'message': 'Select a model and click Start',
+        }
+    return data
+
+
 async def fetch_shared_voice_llm_readiness(
     *,
     model: Optional[str] = None,
@@ -726,6 +928,7 @@ async def fetch_shared_voice_llm_readiness(
     request: Optional[Any] = None,
     config: Optional[dict] = None,
     request_id: Optional[str] = None,
+    user: Optional[Any] = None,
 ) -> dict:
     gw = await _resolve_shared_gateway_http_config(request=request, config=config)
     base_url = gw['base_url']
@@ -744,6 +947,7 @@ async def fetch_shared_voice_llm_readiness(
         }
     if base_url.lower().startswith(('https://api.openai.com', 'http://api.openai.com')):
         return {'_legacy_gateway': True, 'llm_selection_supported': False, 'mode': mode, 'ready': True, 'eligible_models': []}
+    access = await _resolve_user_voice_model_access(request, user)
     headers: dict[str, str] = {}
     if gw['api_key']:
         headers['Authorization'] = f"Bearer {gw['api_key']}"
@@ -766,6 +970,8 @@ async def fetch_shared_voice_llm_readiness(
                     if 'status' not in data and 'eligible_models' not in data:
                         return {'_legacy_gateway': True, 'llm_selection_supported': False, 'mode': mode, 'ready': True, 'eligible_models': []}
                     data.setdefault('llm_selection_supported', True)
+                    if access is not None:
+                        _apply_user_access_to_readiness_payload(data, access, requested_model=model)
                     return data
                 return {
                     'mode': mode,
@@ -804,6 +1010,7 @@ async def prepare_shared_voice_llm(
     request: Optional[Any] = None,
     config: Optional[dict] = None,
     request_id: Optional[str] = None,
+    user: Optional[Any] = None,
 ) -> tuple[int, dict]:
     gw = await _resolve_shared_gateway_http_config(request=request, config=config)
     base_url = gw['base_url']
@@ -815,6 +1022,55 @@ async def prepare_shared_voice_llm(
             'status': 'unavailable',
             'error': {'message': 'Gateway API base URL is not configured.', 'code': 'gateway_unconfigured', 'status_code': 503},
         }
+    action_clean = str(action or '').strip().lower()
+    if action_clean != 'release' and not base_url.lower().startswith(('https://api.openai.com', 'http://api.openai.com')):
+        access = await _resolve_user_voice_model_access(request, user)
+        if access is not None:
+            req_m = str(model or '').strip()
+            if req_m:
+                resolved_gw_model = _resolve_gateway_id_in_user_rows(
+                    req_m,
+                    access['access_rows'],
+                    access['access_rows'],
+                    user=user,
+                )
+                if not resolved_gw_model:
+                    return 403, {
+                        'mode': mode,
+                        'ready': False,
+                        'loading': False,
+                        'status': 'model_access_denied',
+                        'error': {
+                            'message': 'You do not have access to the selected model.',
+                            'code': 'model_access_denied',
+                            'status_code': 403,
+                        },
+                    }
+                model = resolved_gw_model
+            else:
+                rd_snap = await fetch_shared_voice_llm_readiness(
+                    mode=mode,
+                    voice_model_id=voice_model_id,
+                    request=request,
+                    config=config,
+                    request_id=request_id,
+                    user=user,
+                )
+                if not rd_snap.get('_legacy_gateway') and not (
+                    rd_snap.get('selected_model') or rd_snap.get('active_model')
+                ):
+                    return 403, {
+                        'mode': mode,
+                        'ready': False,
+                        'loading': False,
+                        'status': rd_snap.get('status') or 'model_access_denied',
+                        'error': {
+                            'message': (rd_snap.get('progress') or {}).get('message')
+                            or 'No accessible conversational model is active for your account.',
+                            'code': 'model_access_denied',
+                            'status_code': 403,
+                        },
+                    }
     headers: dict[str, str] = {'Content-Type': 'application/json'}
     if gw['api_key']:
         headers['Authorization'] = f"Bearer {gw['api_key']}"

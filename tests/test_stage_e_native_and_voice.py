@@ -1384,10 +1384,10 @@ eval({json.dumps(compiled_helpers_js)});
         for required in (
             "window.__owuiFindEligibleVoiceModel=",
             "window.__owuiEmitVoiceSelectLlm=",
-            "const chatSel=window.__owuiFindEligibleVoiceModel?.(st0,W())",
+            "const chatSel=window.__owuiFindEligibleVoiceModel?.(stFilt,W(),_um0)",
             "next&&window.__owuiEmitVoiceSelectLlm?.(next)",
             "const _cElig=window.__owuiFindEligibleVoiceModel?.(window.__owuiVoiceLlmSnap,W())",
-            "const chatSel=window.__owuiFindEligibleVoiceModel?.(st0,F())",
+            "const chatSel=window.__owuiFindEligibleVoiceModel?.(stFilt,F())",
             "const _cElig=window.__owuiFindEligibleVoiceModel?.(window.__owuiVoiceLlmSnap,F())",
             "if(!re?.())_syncVoiceChatModel(ev?.detail?.modelId)",
             'typeof ca==="function"&&ca()',
@@ -1494,6 +1494,268 @@ eval({json.dumps(compiled_helpers_js)});
 """
         res = subprocess.run([node_bin, "-e", test_js], capture_output=True, text=True, check=False)
         self.assertEqual(res.returncode, 0, f"Bidirectional voice-chat selector test failed:\n{res.stderr}\n{res.stdout}")
+
+    def test_voice_readiness_and_prepare_enforce_user_model_rbac(self):
+        """Backend /voice/readiness and /voice/prepare must enforce Open WebUI user model access
+        (AccessGrants/RBAC + hidden model picker filtering) and redact restricted resident state."""
+        import asyncio
+        import sys
+        import types
+
+        ai_src = (PATCHES_V0135 / "audio_init.py").read_text(encoding="utf-8")
+        self.assertIn("user=user", ai_src)
+
+        rt_mod = _load_audio_realtime_module()
+
+        all_server_models = [
+            {"id": "qwen3-coder-30b-a3b-instruct-q4_k_m", "name": "Qwen3 Coder 30B", "info": {"meta": {"hidden": False}}},
+            {"id": "blackdolphin-24b-q4_k_m", "name": "BlackDolphin 24B", "info": {"meta": {"hidden": False}}},
+            {"id": "hidden-llm", "name": "Hidden LLM", "info": {"meta": {"hidden": True}}},
+            {"id": "dolphin-tutor", "name": "Dolphin Tutor", "info": {"base_model_id": "blackdolphin-24b-q4_k_m", "meta": {"hidden": False}}},
+        ]
+
+        user_restricted = types.SimpleNamespace(id="u-alice", role="user")
+        user_with_tutor = types.SimpleNamespace(id="u-bob", role="user")
+        user_none = types.SimpleNamespace(id="u-none", role="user")
+        user_admin = types.SimpleNamespace(id="u-admin", role="admin")
+
+        async def _fake_get_all_models(_req, refresh=False, user=None):
+            return list(all_server_models)
+
+        async def _fake_get_filtered_models(models, user):
+            if user.role == "admin":
+                return list(models)
+            if user.id == "u-alice":
+                return [m for m in models if m["id"] in ("qwen3-coder-30b-a3b-instruct-q4_k_m", "hidden-llm")]
+            if user.id == "u-bob":
+                return [m for m in models if m["id"] in ("dolphin-tutor", "blackdolphin-24b-q4_k_m")]
+            return []
+
+        gw_snap = {
+            "mode": "standard",
+            "ready": True,
+            "loading": False,
+            "status": "ready",
+            "active_model": "blackdolphin-24b-q4_k_m",
+            "selected_model": "blackdolphin-24b-q4_k_m",
+            "transition_target_model": "blackdolphin-24b-q4_k_m",
+            "resident": {
+                "model": "BlackDolphin-24B",
+                "canonical_model": "blackdolphin-24b-q4_k_m",
+                "engine": "llama-server",
+                "is_eligible_text_llm": True,
+            },
+            "eligible_models": [
+                {"id": "qwen3-coder-30b-a3b-instruct-q4_k_m", "display_name": "Qwen3 Coder 30B"},
+                {"id": "blackdolphin-24b-q4_k_m", "display_name": "BlackDolphin 24B"},
+                {"id": "hidden-llm", "display_name": "Hidden LLM"},
+            ],
+        }
+        prepare_calls = []
+
+        class _FakeResp:
+            def __init__(self, status, payload):
+                self.status = status
+                self._payload = payload
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def json(self):
+                return copy.deepcopy(self._payload)
+
+        class _FakeSession:
+            def get(self, url, **kw):
+                return _FakeResp(200, gw_snap)
+
+            def post(self, url, **kw):
+                prepare_calls.append(kw.get("json"))
+                return _FakeResp(200, {"mode": "standard", "ready": True, "selected_model": kw.get("json", {}).get("model")})
+
+        import copy
+        orig_models_mod = sys.modules.get("open_webui.utils.models")
+        sys.modules["open_webui.utils.models"] = types.SimpleNamespace(
+            get_all_models=_fake_get_all_models,
+            get_filtered_models=_fake_get_filtered_models,
+            check_model_access=AsyncMock(return_value=True),
+        )
+        orig_get_session = rt_mod.get_session
+        orig_bypass_model = rt_mod.BYPASS_MODEL_ACCESS_CONTROL
+        orig_bypass_admin = rt_mod.BYPASS_ADMIN_ACCESS_CONTROL
+        rt_mod.get_session = AsyncMock(return_value=_FakeSession())
+        rt_mod.BYPASS_MODEL_ACCESS_CONTROL = False
+        rt_mod.BYPASS_ADMIN_ACCESS_CONTROL = True
+        fake_req = types.SimpleNamespace(headers={})
+
+        async def _run():
+            # 1. Restricted user Alice only sees qwen3-coder (not blackdolphin or hidden-llm), and active_model is redacted
+            rd_alice = await rt_mod.fetch_shared_voice_llm_readiness(request=fake_req, user=user_restricted)
+            self.assertEqual([m["id"] for m in rd_alice["eligible_models"]], ["qwen3-coder-30b-a3b-instruct-q4_k_m"])
+            self.assertIsNone(rd_alice["active_model"])
+            self.assertIsNone(rd_alice["selected_model"])
+            self.assertIsNone(rd_alice["transition_target_model"])
+            self.assertIsNone(rd_alice["resident"]["canonical_model"])
+            self.assertFalse(rd_alice["ready"])
+            self.assertEqual(rd_alice["status"], "selection_required")
+
+            # Querying a restricted model explicitly returns model_access_denied
+            rd_alice_forb = await rt_mod.fetch_shared_voice_llm_readiness(
+                model="blackdolphin-24b-q4_k_m", request=fake_req, user=user_restricted
+            )
+            self.assertEqual(rd_alice_forb["status"], "model_access_denied")
+            self.assertIsNone(rd_alice_forb["selected_model"])
+            self.assertFalse(rd_alice_forb["ready"])
+
+            # 2. User with custom preset `dolphin-tutor` + base access sees `blackdolphin-24b-q4_k_m` cleanly
+            rd_bob = await rt_mod.fetch_shared_voice_llm_readiness(request=fake_req, user=user_with_tutor)
+            self.assertEqual([m["id"] for m in rd_bob["eligible_models"]], ["blackdolphin-24b-q4_k_m"])
+            self.assertEqual(rd_bob["active_model"], "blackdolphin-24b-q4_k_m")
+            self.assertTrue(rd_bob["ready"])
+
+            # 3. User with zero models gets no_accessible_models & empty eligible_models
+            rd_none = await rt_mod.fetch_shared_voice_llm_readiness(request=fake_req, user=user_none)
+            self.assertEqual(rd_none["eligible_models"], [])
+            self.assertEqual(rd_none["status"], "no_accessible_models")
+            self.assertFalse(rd_none["ready"])
+
+            # 4. Admin sees all non-hidden models (qwen3-coder + blackdolphin)
+            rd_admin = await rt_mod.fetch_shared_voice_llm_readiness(request=fake_req, user=user_admin)
+            self.assertEqual(
+                [m["id"] for m in rd_admin["eligible_models"]],
+                ["qwen3-coder-30b-a3b-instruct-q4_k_m", "blackdolphin-24b-q4_k_m"],
+            )
+            self.assertTrue(rd_admin["ready"])
+
+            # 5. /voice/prepare blocks restricted model & model=None when resident is restricted (403) BEFORE Gateway call
+            prepare_calls.clear()
+            st_forb, pl_forb = await rt_mod.prepare_shared_voice_llm(
+                model="blackdolphin-24b-q4_k_m", request=fake_req, user=user_restricted
+            )
+            self.assertEqual(st_forb, 403)
+            self.assertEqual(pl_forb["status"], "model_access_denied")
+            self.assertEqual(prepare_calls, [])
+
+            st_forb_none, pl_forb_none = await rt_mod.prepare_shared_voice_llm(
+                model=None, request=fake_req, user=user_restricted
+            )
+            self.assertEqual(st_forb_none, 403)
+            self.assertEqual(prepare_calls, [])
+
+            # 6. /voice/prepare allows user's permitted model & translates custom preset to base Gateway ID
+            st_ok, _ = await rt_mod.prepare_shared_voice_llm(
+                model="qwen3-coder-30b-a3b-instruct-q4_k_m", request=fake_req, user=user_restricted
+            )
+            self.assertEqual(st_ok, 200)
+            self.assertEqual(prepare_calls[-1]["model"], "qwen3-coder-30b-a3b-instruct-q4_k_m")
+
+            st_preset_ok, _ = await rt_mod.prepare_shared_voice_llm(
+                model="dolphin-tutor", request=fake_req, user=user_with_tutor
+            )
+            self.assertEqual(st_preset_ok, 200)
+            self.assertEqual(prepare_calls[-1]["model"], "blackdolphin-24b-q4_k_m")
+
+            # 7. Release action is always allowed cleanly
+            st_rel, _ = await rt_mod.prepare_shared_voice_llm(
+                action="release", session_id="std-x", request=fake_req, user=user_restricted
+            )
+            self.assertEqual(st_rel, 200)
+
+        try:
+            asyncio.run(_run())
+        finally:
+            rt_mod.get_session = orig_get_session
+            rt_mod.BYPASS_MODEL_ACCESS_CONTROL = orig_bypass_model
+            rt_mod.BYPASS_ADMIN_ACCESS_CONTROL = orig_bypass_admin
+            if orig_models_mod is None:
+                sys.modules.pop("open_webui.utils.models", None)
+            else:
+                sys.modules["open_webui.utils.models"] = orig_models_mod
+
+    def test_voice_picker_frontend_filters_models_by_user_access_and_hidden(self):
+        """Frontend __owuiFilterVoiceSnapForUser + __owuiSyncVoiceLlmControls + __owuiFindEligibleVoiceModel
+        must filter eligible_models against user's visible $models and link custom presets."""
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node binary unavailable")
+        b1_src = (PATCHES_V0135 / "B1EqPYAs.js").read_text(encoding="utf-8")
+
+        spec = importlib.util.spec_from_file_location("test_s9_rbac_fe", SCRIPTS_DIR / "build_openwebui_v0135_voice_llm_readiness_patch.py")
+        s9 = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(s9)
+        h_start = b1_src.find(s9.PATCH_MARKER)
+        h_end = b1_src.find("function G4(O,o){", h_start)
+        compiled_helpers_js = b1_src[h_start:h_end]
+
+        test_js = f"""
+const assert = require("assert");
+const makeEl = tag => ({{
+  tag, value: "", textContent: "", disabled: false, options: [], children: [],
+  _attrs: {{}},
+  classList: {{ toggle() {{}} }},
+  style: {{}},
+  setAttribute(k, v) {{ this._attrs[k] = String(v); }},
+  getAttribute(k) {{ return this._attrs[k] ?? null; }},
+  appendChild(ch) {{ this.children.push(ch); this.options.push(ch); }},
+  replaceChildren() {{ this.children = []; this.options = []; }},
+}});
+const store = {{}};
+global.CustomEvent = class CustomEvent {{ constructor(t, o = {{}}) {{ this.type = t; this.detail = o.detail; }} }};
+global.MutationObserver = class {{ observe() {{}} takeRecords() {{ return []; }} }};
+global.localStorage = {{ getItem: k => store[k] ?? null, setItem: (k, v) => {{ store[k] = String(v); }}, removeItem: k => {{ delete store[k]; }} }};
+global.document = {{ createElement: makeEl, getElementById: () => null, querySelector: () => null }};
+global.window = {{ addEventListener() {{}}, removeEventListener() {{}}, dispatchEvent() {{}} }};
+eval({json.dumps(compiled_helpers_js)});
+
+const snap = {{
+  ready: true,
+  status: "ready",
+  active_model: "blackdolphin-24b-q4_k_m",
+  eligible_models: [
+    {{ id: "qwen3-coder-30b-a3b-instruct-q4_k_m", display_name: "Qwen3 Coder 30B" }},
+    {{ id: "blackdolphin-24b-q4_k_m", display_name: "BlackDolphin 24B" }},
+    {{ id: "hidden-llm", display_name: "Hidden LLM" }},
+  ],
+}};
+
+// Restricted user's $models only grants qwen3-coder (+ a hidden model)
+const restrictedUserModels = [
+  {{ id: "qwen3-coder-30b-a3b-instruct-q4_k_m", name: "Qwen3 Coder 30B", info: {{ meta: {{ hidden: false }} }} }},
+  {{ id: "hidden-llm", name: "Hidden LLM", info: {{ meta: {{ hidden: true }} }} }},
+];
+window.__owuiSyncUserModelsCache(restrictedUserModels);
+
+const filt = window.__owuiFilterVoiceSnapForUser(snap);
+assert.deepStrictEqual(filt.eligible_models.map(x => x.id), ["qwen3-coder-30b-a3b-instruct-q4_k_m"]);
+assert.strictEqual(filt.active_model, null);
+assert.strictEqual(filt.ready, false);
+assert.strictEqual(window.__owuiGetActiveEligibleId(filt), "");
+
+// Select DOM rendered via wrapped __owuiSyncVoiceLlmControls only exposes qwen3-coder
+const selEl = makeEl("select");
+const toggleBtn = makeEl("button");
+window.__owuiSyncVoiceLlmControls({{ selEl, toggleBtn }}, snap, {{ selectedModel: "blackdolphin-24b-q4_k_m", activeModel: "blackdolphin-24b-q4_k_m", listening: false, mode: "standard" }});
+assert.deepStrictEqual(selEl.options.map(o => o.value), ["qwen3-coder-30b-a3b-instruct-q4_k_m"]);
+
+// Empty user model list yields empty options and disabled Start
+window.__owuiSyncUserModelsCache([]);
+const selEmpty = makeEl("select"), btnEmpty = makeEl("button");
+window.__owuiSyncVoiceLlmControls({{ selEl: selEmpty, toggleBtn: btnEmpty }}, snap, {{ selectedModel: "", activeModel: "", listening: false, mode: "standard" }});
+assert.strictEqual(selEmpty.options[0].value, "");
+assert.strictEqual(btnEmpty.disabled, true);
+
+// Visible custom preset in $models resolves its base_model_id cleanly
+const presetModels = [
+  {{ id: "dolphin-tutor", name: "Dolphin Tutor", info: {{ base_model_id: "blackdolphin-24b-q4_k_m", meta: {{ hidden: false }} }} }},
+];
+assert.strictEqual(window.__owuiFindEligibleVoiceModel(snap, "dolphin-tutor", presetModels), "blackdolphin-24b-q4_k_m");
+console.log("FE_RBAC_VOICE_PICKER_OK");
+"""
+        res = subprocess.run([node_bin, "-e", test_js], capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, f"Frontend voice RBAC test failed:\n{res.stderr}\n{res.stdout}")
+        self.assertIn("FE_RBAC_VOICE_PICKER_OK", res.stdout)
 
 
 if __name__ == "__main__":

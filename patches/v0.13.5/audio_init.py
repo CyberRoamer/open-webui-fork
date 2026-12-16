@@ -2247,6 +2247,7 @@ async def get_shared_voice_llm_readiness(
         voice_model_id=voice_model_id,
         request=request,
         request_id=req_id,
+        user=user,
     )
 
 
@@ -2272,6 +2273,7 @@ async def prepare_shared_voice_llm_route(
         stt_model=form_data.stt_model if form_data else None,
         request=request,
         request_id=req_id,
+        user=user,
     )
     if status_code >= 400:
         err = payload.get('error') if isinstance(payload, dict) else {}
